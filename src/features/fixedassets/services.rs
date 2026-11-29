@@ -86,7 +86,7 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
         user_id: Uuid,
         asset_id: Uuid,
         capitalized_date: Option<NaiveDate>,
-        _capitalized_amount: Option<BigDecimal>,
+        capitalized_amount: Option<BigDecimal>,
         costs: Option<Vec<AdditionalCost>>,
     ) -> Result<CapitalizationResult, AppError> {
         // Step 1: Get base asset (and refuse double-capitalization)
@@ -99,12 +99,29 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
         }
 
         // Step 2: Compute total capitalized amount
+        // Prefer explicit capitalized_amount from the client when present.
+        // Otherwise: base original_cost + additional costs (installation, freight, …).
+        // When the client sends a full cost breakdown that already represents the
+        // capitalized total (sum of components ≈ original_cost), use that sum only
+        // so we do not double-count original_cost.
         let base_cost: BigDecimal = asset.original_cost.clone();
         let additional_total: BigDecimal = costs.as_ref().map_or(BigDecimal::zero(), |costs| {
             costs.iter().map(|cost| cost.amount.clone()).sum()
         });
 
-        let total_capitalized = base_cost.clone() + additional_total.clone();
+        let total_capitalized = if let Some(ref explicit) = capitalized_amount {
+            explicit.clone()
+        } else if additional_total > BigDecimal::zero() {
+            // Breakdown provided: treat as the full capitalizable total when it
+            // meets or exceeds original_cost; else original + extras.
+            if additional_total >= base_cost {
+                additional_total.clone()
+            } else {
+                base_cost.clone() + additional_total.clone()
+            }
+        } else {
+            base_cost.clone()
+        };
 
         // Step 3: Build detailed breakdown
         let breakdown: Option<serde_json::Value> = if let Some(costs) = &costs {
@@ -143,17 +160,34 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
         // Step 5: Post capitalization journal
         //   Dr PPE cost (Machinery / Vehicles / Building / …)
         //   Cr Cash / Bank / AP / Equipment loan  (by financing_method)
+        //
+        // IMPORTANT: accounting.post_transaction parses lines via
+        // jsonb_to_recordset(... debit NUMERIC, credit NUMERIC ...).
+        // BigDecimal serializes as a JSON *string* under serde, which
+        // becomes NULL in that cast → a zero-amount "balanced" journal.
+        // Force true JSON numbers so the GL actually moves.
+        let amount_json: serde_json::Value = serde_json::Value::Number(
+            total_capitalized
+                .to_string()
+                .parse()
+                .map_err(|e| {
+                    AppError::Internal(format!(
+                        "capitalized amount is not a JSON number: {e}"
+                    ))
+                })?,
+        );
+        let zero_json = serde_json::Value::Number(0.into());
         let lines = json!([
             {
                 "account_ref": cost_code,
-                "debit": total_capitalized,
-                "credit": 0,
+                "debit": amount_json,
+                "credit": zero_json,
                 "memo": format!("Capitalize asset {}", asset.asset_code)
             },
             {
                 "account_ref": credit_code,
-                "debit": 0,
-                "credit": total_capitalized,
+                "debit": zero_json,
+                "credit": amount_json,
                 "memo": format!("Funding for asset {}", asset.asset_code)
             }
         ]);
