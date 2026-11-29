@@ -219,8 +219,8 @@ impl CustomerRepository for PostgresCustomerRepo {
                         NULLIF(i.standard_cost, 0),
                         (
                             SELECT CASE
-                                WHEN COALESCE(SUM(w.quantity), 0) > 0
-                                THEN SUM(w.total_cost) / SUM(w.quantity)
+                                WHEN COALESCE(SUM(w.total_quantity), 0) > 0
+                                THEN SUM(w.total_cost) / SUM(w.total_quantity)
                                 ELSE NULL
                             END
                             FROM inventory.wavg_warehouse w
