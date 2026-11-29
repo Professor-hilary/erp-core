@@ -140,3 +140,179 @@ async fn investment_case_pipeline() -> E2eResult<()> {
     println!("✅ investment_case_pipeline OK for {}", ctx.company_name);
     Ok(())
 }
+
+
+/// Board acquisition of a controlling stake in ABG Manufacturers (vertical integration).
+///
+/// Economics (board minute):
+/// - Total consideration for controlling ordinary shares (incl. 5% premium): UGX 100,000,000
+/// - Cash allocation settled now: UGX 50,000,000
+/// - Balance as long-term liability (unpaid share consideration): UGX 50,000,000
+///
+/// Also sweeps UGX 90,000,000 from Cash on Hand into Bank (excess cash at hand).
+#[tokio::test]
+async fn abg_controlling_stake_purchase() -> E2eResult<()> {
+    let ctx = TestContext::from_saved_state().await?;
+
+    // --- Accounts: equity investment + unpaid share liability ---
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/accounts/create",
+            json!({
+                "name": "Equity Investment — ABG Manufacturers",
+                "category": "asset",
+                "code": "120601",
+                "normal_balance": "debit",
+                "parent_code": "120600",
+                "is_contra": false,
+                "cash_flow_category": "investing"
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "create ABG investment account: {s} {body}");
+    let inv_acct = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+    println!("✓ ABG investment account {inv_acct} code=120601");
+
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/accounts/create",
+            json!({
+                "name": "Unpaid Share Consideration — ABG",
+                "category": "liability",
+                "code": "220501",
+                "normal_balance": "credit",
+                "parent_code": "220500",
+                "is_contra": false,
+                "cash_flow_category": null
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "create unpaid stock liability: {s} {body}");
+    let liab_acct = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+    println!("✓ unpaid stock liability {liab_acct} code=220501");
+
+    let (s, accounts) = ctx
+        .client
+        .get("/api/accounts/list")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "list accounts: {s}");
+    let find = |code: &str| {
+        accounts["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|a| a["code"].as_str() == Some(code))
+            .and_then(|a| a["uuid"].as_str())
+            .map(|u| u.to_string())
+            .ok_or_else(|| format!("{code} not found"))
+    };
+    let bank_uuid = find("110200")?;
+    let cash_uuid = find("110100")?;
+
+    // Total investment 100m = 50m cash + 50m unpaid long-term stock liability
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/transactions/create",
+            json!({
+                "txn_date": "2026-03-15",
+                "reference": "INV-ABG-CTRL-2026",
+                "description": "Controlling stake ABG Manufacturers: 100m total (50m cash + 50m unpaid stock @ 5% premium)",
+                "module": "investment",
+                "posted": true,
+                "lines": [
+                    {
+                        "account_uuid": inv_acct,
+                        "debit": 100_000_000,
+                        "credit": 0,
+                        "memo": "Equity investment — ABG Manufacturers (controlling stake)"
+                    },
+                    {
+                        "account_uuid": bank_uuid,
+                        "debit": 0,
+                        "credit": 50_000_000,
+                        "memo": "Cash allocation settled for ABG shares"
+                    },
+                    {
+                        "account_uuid": liab_acct,
+                        "debit": 0,
+                        "credit": 50_000_000,
+                        "memo": "Unpaid share consideration — ABG (long-term)"
+                    }
+                ]
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "post ABG purchase journal: {s} {body}");
+    println!("✓ ABG purchase: Dr investment 100m / Cr bank 50m / Cr unpaid 50m");
+
+    // Sweep excess cash at hand into bank (90m)
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/transactions/create",
+            json!({
+                "txn_date": "2026-03-16",
+                "reference": "BANK-DEP-90M",
+                "description": "Deposit excess cash on hand to bank accounts",
+                "module": "treasury",
+                "posted": true,
+                "lines": [
+                    {
+                        "account_uuid": bank_uuid,
+                        "debit": 90_000_000,
+                        "credit": 0,
+                        "memo": "Bank deposit from cash on hand"
+                    },
+                    {
+                        "account_uuid": cash_uuid,
+                        "debit": 0,
+                        "credit": 90_000_000,
+                        "memo": "Cash on hand transferred to bank"
+                    }
+                ]
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "bank 90m from cash on hand: {s} {body}");
+    println!("✓ banked 90m from cash on hand");
+
+    let (s, tb) = ctx
+        .client
+        .get("/api/reports/trial-balance?as_of=2026-12-31")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "TB after ABG: {s}");
+    let rows = tb["data"].as_array().cloned().unwrap_or_default();
+    let bal = |code: &str| {
+        rows.iter()
+            .find(|r| r["code"].as_str() == Some(code))
+            .and_then(|r| {
+                r["balance"]
+                    .as_str()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .or_else(|| r["balance"].as_f64())
+                    .or_else(|| r["debit"].as_str().and_then(|s| s.parse().ok()))
+                    .or_else(|| r["credit"].as_str().and_then(|s| s.parse().ok()))
+            })
+            .unwrap_or(0.0)
+            .abs()
+    };
+    assert!(bal("120601") >= 99_000_000.0, "ABG investment expected ~100m, got {}", bal("120601"));
+    assert!(bal("220300") >= 49_000_000.0, "unpaid stock liability expected ~50m, got {}", bal("220300"));
+    println!("✓ ABG investment={} unpaid_liability={}", bal("120601"), bal("220300"));
+
+    ctx.assert_trial_balance_ok("2026-12-31")
+        .await
+        .map_err(|e| e.to_string())?;
+    println!("✅ abg_controlling_stake_purchase OK for {}", ctx.company_name);
+    Ok(())
+}
+

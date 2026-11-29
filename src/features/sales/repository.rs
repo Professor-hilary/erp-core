@@ -207,10 +207,72 @@ impl CustomerRepository for PostgresCustomerRepo {
         let mut total_tax: BigDecimal = BigDecimal::zero();
 
         for item in &payload.items {
-            let unit_price: BigDecimal = if item.unit_price > BigDecimal::zero() {
+            let unit_price: BigDecimal = if item.unit_price > BigDecimal::zero()
+                && item.markup_percent.is_none()
+                && item.margin_percent.is_none()
+            {
                 item.unit_price.clone()
+            } else if item.markup_percent.is_some() || item.margin_percent.is_some() {
+                let row_opt = sqlx::query(
+                    r#"
+                    SELECT COALESCE(
+                        NULLIF(i.standard_cost, 0),
+                        (
+                            SELECT CASE
+                                WHEN COALESCE(SUM(w.quantity), 0) > 0
+                                THEN SUM(w.total_cost) / SUM(w.quantity)
+                                ELSE NULL
+                            END
+                            FROM inventory.wavg_warehouse w
+                            WHERE w.item_uuid = i.uuid
+                        ),
+                        NULLIF(i.selling_price, 0),
+                        0
+                    ) AS cost_basis
+                    FROM inventory.items i
+                    WHERE i.serial_id = $1
+                    "#,
+                )
+                .bind(item.stock_item_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+
+                let cost: BigDecimal = match row_opt {
+                    Some(row) => row
+                        .try_get::<BigDecimal, _>("cost_basis")
+                        .map_err(AppError::Database)?,
+                    None => {
+                        return Err(AppError::NotFound(format!(
+                            "Item {} not found",
+                            item.stock_item_id
+                        )));
+                    }
+                };
+                if cost <= BigDecimal::zero() {
+                    return Err(AppError::Unprocessable(format!(
+                        "Item {} has no cost basis for markup/margin pricing",
+                        item.stock_item_id
+                    )));
+                }
+
+                if let Some(ref mu) = item.markup_percent {
+                    let factor = BigDecimal::from(1) + (mu / BigDecimal::from(100));
+                    cost * factor
+                } else if let Some(ref mg) = item.margin_percent {
+                    if mg >= &BigDecimal::from(100) {
+                        return Err(AppError::Unprocessable(
+                            "margin_percent must be less than 100".into(),
+                        ));
+                    }
+                    let denom = BigDecimal::from(1) - (mg / BigDecimal::from(100));
+                    if denom <= BigDecimal::zero() {
+                        return Err(AppError::Unprocessable("invalid margin_percent".into()));
+                    }
+                    cost / denom
+                } else {
+                    cost
+                }
             } else {
-                // Fetch default selling price from items table
                 let row_opt = sqlx::query(
                     r#"SELECT selling_price FROM inventory.items WHERE serial_id = $1"#,
                 )
@@ -231,8 +293,8 @@ impl CustomerRepository for PostgresCustomerRepo {
                 };
 
                 if default_price <= BigDecimal::zero() {
-                    return Err(AppError::Internal(format!(
-                        "Item {} has no valid selling price",
+                    return Err(AppError::Unprocessable(format!(
+                        "Item {} has no valid selling price; set unit_price or markup_percent/margin_percent",
                         item.stock_item_id
                     )));
                 }

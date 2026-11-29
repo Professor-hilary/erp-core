@@ -91,9 +91,17 @@ pub struct CreateTurnoverItem {
     pub stock_item_id: i64,
     pub description: String,
     pub quantity: BigDecimal,
+    /// Explicit unit price. When zero and markup/margin is set, price is derived from cost.
+    #[serde(default)]
     pub unit_price: BigDecimal,
     pub tax_rate: BigDecimal,
     pub total: Option<BigDecimal>,
+    /// Markup on cost: unit_price = cost * (1 + markup_percent/100).
+    #[serde(default)]
+    pub markup_percent: Option<BigDecimal>,
+    /// Gross margin on sell price: unit_price = cost / (1 - margin_percent/100).
+    #[serde(default)]
+    pub margin_percent: Option<BigDecimal>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

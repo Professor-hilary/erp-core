@@ -470,6 +470,18 @@
             ]
         },
         {
+            "code": "120600",
+            "name": "Equity Investment",
+            "category": "asset",
+            "parent_code": "120000",
+            "normal_balance": "dr",
+            "is_contra": false,
+            "cash_flow_category": "investing",
+            "role_keys": [
+                "equity_investment"
+            ]
+        },
+        {
             "code": "200000",
             "name": "Liabilities",
             "category": "liability",
@@ -679,6 +691,16 @@
         {
             "code": "220400",
             "name": "Deferred Tax Liability",
+            "category": "liability",
+            "parent_code": "220000",
+            "normal_balance": "cr",
+            "is_contra": false,
+            "cash_flow_category": "financing",
+            "role_keys": []
+        },
+        {
+            "code": "220500",
+            "name": "Unpaid Share Consideration",
             "category": "liability",
             "parent_code": "220000",
             "normal_balance": "cr",

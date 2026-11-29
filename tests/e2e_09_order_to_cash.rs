@@ -58,9 +58,10 @@ async fn order_to_cash() -> E2eResult<()> {
                 "settlement_type": "credit",
                 "items": [{
                     "stock_item_id": stock_item_id,
-                    "description": "White Bread Loaf",
+                    "description": "CargoMule finished good",
                     "quantity": "9",
-                    "unit_price": "5950000",
+                    "unit_price": "0",
+                    "markup_percent": "40",
                     "tax_rate": "18"
                 }]
             }),
@@ -70,6 +71,17 @@ async fn order_to_cash() -> E2eResult<()> {
     assert!(ok(s), "create sale: {s} {body}");
     let inv_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     println!("✓ invoice {invoice_number} uuid={inv_uuid}");
+    if let Some(total) = body["data"]["total_amount"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .or_else(|| body["data"]["total_amount"].as_f64())
+    {
+        assert!(
+            total > 0.0,
+            "invoice total must be > 0 under markup pricing, got {total}"
+        );
+        println!("✓ invoice total under 40% markup = {total}");
+    }
 
     // ----- Post credit invoice → AR + revenue + output VAT (+ stock/COGS via DB fn) -----
     // Adjust codes if your COA differs.

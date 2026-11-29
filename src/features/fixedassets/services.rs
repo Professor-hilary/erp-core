@@ -98,34 +98,30 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
             )));
         }
 
-        // Step 2: Compute total capitalized amount (system does the math)
-        // - With cost lines: sum(costs) is authoritative (purchase + installation + …).
-        // - Without cost lines: original_cost, or explicit capitalized_amount if given.
-        // - If both costs and capitalized_amount are sent, amounts must agree (tolerance 1);
-        //   this catches fat-finger totals while still letting the breakdown drive the GL.
+        // Step 2: Capitalized amount = supplier purchase (original_cost) + capitalizable
+        // additions (installation, freight, duties, ...). Cost lines are *additions*, not a
+        // restatement of the invoice price. Optional capitalized_amount is a control total
+        // that must match original_cost + sum(additions) within 1.
         let base_cost: BigDecimal = asset.original_cost.clone();
-        let costs_sum: BigDecimal = costs.as_ref().map_or(BigDecimal::zero(), |costs| {
+        let additions_sum: BigDecimal = costs.as_ref().map_or(BigDecimal::zero(), |costs| {
             costs.iter().map(|cost| cost.amount.clone()).sum()
         });
+        let computed = base_cost.clone() + additions_sum.clone();
 
-        let total_capitalized = if costs_sum > BigDecimal::zero() {
-            if let Some(ref explicit) = capitalized_amount {
-                let diff = if &costs_sum >= explicit {
-                    costs_sum.clone() - explicit.clone()
-                } else {
-                    explicit.clone() - costs_sum.clone()
-                };
-                if diff > BigDecimal::from(1) {
-                    return Err(AppError::Unprocessable(format!(
-                        "capitalized_amount ({explicit}) does not match sum of cost lines ({costs_sum})"
-                    )));
-                }
+        let total_capitalized = if let Some(ref explicit) = capitalized_amount {
+            let diff = if &computed >= explicit {
+                computed.clone() - explicit.clone()
+            } else {
+                explicit.clone() - computed.clone()
+            };
+            if diff > BigDecimal::from(1) {
+                return Err(AppError::Unprocessable(format!(
+                    "capitalized_amount ({explicit}) does not match original_cost ({base_cost}) + additions ({additions_sum}) = {computed}"
+                )));
             }
-            costs_sum.clone()
-        } else if let Some(ref explicit) = capitalized_amount {
             explicit.clone()
         } else {
-            base_cost.clone()
+            computed
         };
 
         // Step 3: Build detailed breakdown
@@ -137,7 +133,7 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
                 let key = cost.description.to_lowercase().replace([' ', '-'], "_");
                 map.insert(key, json!(cost.amount));
             }
-            map.insert("additional_total".to_string(), json!(costs_sum));
+            map.insert("additional_total".to_string(), json!(additions_sum));
             map.insert("grand_total".to_string(), json!(total_capitalized));
             Some(serde_json::Value::Object(map))
         } else {

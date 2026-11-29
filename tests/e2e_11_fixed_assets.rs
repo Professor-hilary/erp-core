@@ -97,10 +97,11 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
             json!({
                 "asset_uuid": mixer_id,
                 "date": "2026-01-01",
-                "capitalized_amount": "15000000",
+                // original_cost (15m) is supplier purchase; costs are capitalizable additions
+                "capitalized_amount": "17000000",
                 "costs": [
-                    {"description": "Purchase", "amount": "14000000"},
-                    {"description": "Installation", "amount": "1000000"}
+                    {"description": "Installation & commissioning", "amount": "1500000"},
+                    {"description": "Freight & insurance", "amount": "500000"}
                 ]
             }),
         )
@@ -141,8 +142,8 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         })
         .unwrap_or(0.0);
     assert!(
-        mach_bal >= 14_000_000.0,
-        "expected Machinery & Equipment ≥ 15m after mixer capitalize, got {mach_bal}; row={mach:?}; tb_n={}",
+        mach_bal >= 16_500_000.0,
+        "expected Machinery & Equipment ≥ 17m (15m purchase + 2m additions) after capitalize, got {mach_bal}; row={mach:?}; tb_n={}",
         rows.len()
     );
     println!("✓ mixer on TB under PPE (bal={mach_bal})");
