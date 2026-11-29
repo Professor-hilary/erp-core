@@ -325,9 +325,23 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
             .unwrap_or(0.0)
             .abs()
     };
-    assert!(bal("120601") >= 99_000_000.0, "ABG investment expected ~100m, got {}", bal("120601"));
-    assert!(bal("220300") >= 49_000_000.0, "unpaid stock liability expected ~50m, got {}", bal("220300"));
-    println!("✓ ABG investment={} unpaid_liability={}", bal("120601"), bal("220300"));
+    // Codes must match the accounts created above (120601 / 220501).
+    // 220300 in the manufacturing CoA is Mortgage Payable — not unpaid stock.
+    assert!(
+        bal("120601") >= 99_000_000.0,
+        "ABG investment (120601) expected ~100m, got {}",
+        bal("120601")
+    );
+    assert!(
+        bal("220501") >= 49_000_000.0,
+        "unpaid stock liability (220501) expected ~50m, got {}",
+        bal("220501")
+    );
+    println!(
+        "✓ ABG investment(120601)={} unpaid_liability(220501)={}",
+        bal("120601"),
+        bal("220501")
+    );
 
     ctx.assert_trial_balance_ok("2026-12-31")
         .await

@@ -10,10 +10,16 @@ use uuid::Uuid;
 
 /// One GL line
 pub fn gl_line(account_ref: Uuid, debit: BigDecimal, credit: BigDecimal, memo: &str) -> Value {
+    // post_transaction casts debit/credit via jsonb_to_recordset(... NUMERIC).
+    // BigDecimal serde emits JSON *strings*, which can become NULL → silent zero lines.
+    // Force true JSON numbers so all capital GL legs post.
+    let num = |b: &BigDecimal| -> Value {
+        Value::Number(b.to_string().parse().unwrap_or_else(|_| 0.into()))
+    };
     json!({
-        "account_ref": account_ref,
-        "debit": debit,
-        "credit": credit,
+        "account_ref": account_ref.to_string(),
+        "debit": num(&debit),
+        "credit": num(&credit),
         "memo": memo
     })
 }
