@@ -121,7 +121,7 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
                     )));
                 }
             }
-            costs_sum
+            costs_sum.clone()
         } else if let Some(ref explicit) = capitalized_amount {
             explicit.clone()
         } else {
@@ -137,7 +137,7 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
                 let key = cost.description.to_lowercase().replace([' ', '-'], "_");
                 map.insert(key, json!(cost.amount));
             }
-            map.insert("additional_total".to_string(), json!(additional_total));
+            map.insert("additional_total".to_string(), json!(costs_sum));
             map.insert("grand_total".to_string(), json!(total_capitalized));
             Some(serde_json::Value::Object(map))
         } else {
