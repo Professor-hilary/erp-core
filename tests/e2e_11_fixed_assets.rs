@@ -109,6 +109,31 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
     assert!(ok(s), "capitalize mixer: {s} {body}");
     println!("✓ mixer capitalized");
 
+    // Capitalization must hit the GL (PPE cost), not only the FA register
+    let (s, tb) = ctx
+        .client
+        .get("/api/reports/trial-balance?as_of=2026-01-31")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "TB after mixer capitalize: {s} {tb}");
+    let rows = tb["data"].as_array().cloned().unwrap_or_default();
+    let mach = rows.iter().find(|r| {
+        r["code"].as_str() == Some("120103")
+            || r["name"]
+                .as_str()
+                .map(|n| n.to_lowercase().contains("machiner"))
+                .unwrap_or(false)
+    });
+    let mach_bal = mach
+        .and_then(|r| r["balance"].as_str().or_else(|| r["debit"].as_str()))
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    assert!(
+        mach_bal >= 14_000_000.0,
+        "expected Machinery & Equipment ≥ 15m after mixer capitalize, got {mach_bal}; row={mach:?}"
+    );
+    println!("✓ mixer on TB under PPE (bal={mach_bal})");
+
     // ----- 4. CWIP project (assembly line) then capitalize into asset -----
     let (s, body) = ctx
         .client
@@ -230,6 +255,30 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "capitalize van: {s} {body}");
     println!("✓ van capitalized");
+
+    let (s, tb) = ctx
+        .client
+        .get("/api/reports/trial-balance?as_of=2026-01-31")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "TB after van capitalize: {s}");
+    let rows = tb["data"].as_array().cloned().unwrap_or_default();
+    let veh = rows.iter().find(|r| {
+        r["code"].as_str() == Some("120104")
+            || r["name"]
+                .as_str()
+                .map(|n| n.to_lowercase().contains("vehicle"))
+                .unwrap_or(false)
+    });
+    let veh_bal = veh
+        .and_then(|r| r["balance"].as_str().or_else(|| r["debit"].as_str()))
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    assert!(
+        veh_bal >= 40_000_000.0,
+        "expected Vehicles ≥ 45m after van capitalize, got {veh_bal}"
+    );
+    println!("✓ van on TB under Vehicles (bal={veh_bal})");
 
     // ----- 6. Depreciation run -----
     let (s, body) = ctx

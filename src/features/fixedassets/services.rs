@@ -89,13 +89,17 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
         _capitalized_amount: Option<BigDecimal>,
         costs: Option<Vec<AdditionalCost>>,
     ) -> Result<CapitalizationResult, AppError> {
-        let tx: sqlx::Transaction<'_, sqlx::Postgres> = tenant_pool.begin().await?;
-
-        // Step 1: Get base asset
+        // Step 1: Get base asset (and refuse double-capitalization)
         let asset = self.repo.get_asset(tenant_pool, asset_id, user_id).await?;
+        if asset.is_capitalized {
+            return Err(AppError::Unprocessable(format!(
+                "Asset {} is already capitalized",
+                asset.asset_code
+            )));
+        }
 
         // Step 2: Compute total capitalized amount
-        let base_cost: BigDecimal = asset.original_cost;
+        let base_cost: BigDecimal = asset.original_cost.clone();
         let additional_total: BigDecimal = costs.as_ref().map_or(BigDecimal::zero(), |costs| {
             costs.iter().map(|cost| cost.amount.clone()).sum()
         });
@@ -108,7 +112,7 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
             map.insert("base_purchased".to_string(), json!(base_cost));
 
             for cost in costs {
-                let key = cost.description.to_lowercase().replace([' ', '-'], "=");
+                let key = cost.description.to_lowercase().replace([' ', '-'], "_");
                 map.insert(key, json!(cost.amount));
             }
             map.insert("additional_total".to_string(), json!(additional_total));
@@ -118,27 +122,190 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
             None
         };
 
-        let _cap_date = capitalized_date.unwrap_or_else(|| chrono::Local::now().date_naive());
+        let cap_date = capitalized_date.unwrap_or_else(|| chrono::Local::now().date_naive());
 
+        // Step 4: Resolve GL accounts — PPE cost by class, credit by financing method
+        let class_name = if let Some(cid) = asset.class_id {
+            self.repo
+                .get_asset_class(tenant_pool, cid, user_id)
+                .await
+                .ok()
+                .map(|c| c.class_name)
+        } else {
+            None
+        };
+        let (cost_code, accum_code, depr_exp_code) =
+            Self::resolve_ppe_account_codes(tenant_pool, class_name.as_deref()).await?;
+        let credit_code =
+            Self::resolve_capitalization_credit(tenant_pool, asset.financing_method.as_deref())
+                .await?;
+
+        // Step 5: Post capitalization journal
+        //   Dr PPE cost (Machinery / Vehicles / Building / …)
+        //   Cr Cash / Bank / AP / Equipment loan  (by financing_method)
+        let lines = json!([
+            {
+                "account_ref": cost_code,
+                "debit": total_capitalized,
+                "credit": 0,
+                "memo": format!("Capitalize asset {}", asset.asset_code)
+            },
+            {
+                "account_ref": credit_code,
+                "debit": 0,
+                "credit": total_capitalized,
+                "memo": format!("Funding for asset {}", asset.asset_code)
+            }
+        ]);
+        let reference = format!("FA-CAP-{}", asset.asset_code);
+        let description = format!(
+            "Capitalization of {} ({})",
+            asset.asset_name, asset.asset_code
+        );
+        let _journal_serial: (i64,) = sqlx::query_as(
+            r#"
+            SELECT accounting.post_transaction(
+                $1, $2, $3, $4, $5, $6::jsonb
+            )
+            "#,
+        )
+        .bind(&reference)
+        .bind(&description)
+        .bind(user_id)
+        .bind("fixed_asset_capitalization")
+        .bind(cap_date)
+        .bind(lines)
+        .fetch_one(tenant_pool)
+        .await
+        .map_err(AppError::Database)?;
+
+        // Step 6: Flip register flags
         self.repo
             .capitalize_asset(
                 tenant_pool,
                 asset_id,
                 user_id,
-                capitalized_date,
+                Some(cap_date),
                 Some(total_capitalized.clone()),
                 breakdown.clone(),
             )
-            // .execute(&mut *tx)
             .await?;
 
-        tx.commit().await.map_err(AppError::from)?;
+        // Step 7: Persist default depr accounts when missing (needed for GL depreciation)
+        sqlx::query(
+            r#"
+            UPDATE fixedassets.fixed_assets
+            SET accumulated_depr_acc = COALESCE(accumulated_depr_acc, $2),
+                depreciation_exp_acc = COALESCE(depreciation_exp_acc, $3),
+                updated_at = NOW()
+            WHERE asset_id = $1 AND user_id = $4
+            "#,
+        )
+        .bind(asset_id)
+        .bind(&accum_code)
+        .bind(&depr_exp_code)
+        .bind(user_id)
+        .execute(tenant_pool)
+        .await
+        .map_err(AppError::Database)?;
 
         Ok(CapitalizationResult {
             asset_id,
             capitalized_amount: total_capitalized,
             breakdown,
             additional_costs_count: costs.map_or(0, |v| v.len()),
+        })
+    }
+
+    /// Map asset class name → postable CoA codes for cost / accum depr / depr expense.
+    async fn resolve_ppe_account_codes(
+        pool: &PgPool,
+        class_name: Option<&str>,
+    ) -> Result<(String, String, String), AppError> {
+        let key = class_name.unwrap_or("").to_lowercase();
+        let (cost_pat, accum_pat, exp_pat): (&str, &str, &str) = if key.contains("vehicle") {
+            ("%vehicle%", "%acc%vehicle%", "%depreciation%mach%")
+        } else if key.contains("build") {
+            ("%building%", "%acc%building%", "%depreciation%mach%")
+        } else if key.contains("furniture") || key.contains("office") {
+            ("%furniture%", "%acc%depr%", "%depreciation%office%")
+        } else if key.contains("land") {
+            ("%land%", "%acc%depr%", "%depreciation%mach%")
+        } else {
+            // Plant & Machinery and generic PPE
+            ("%machiner%", "%acc%mach%", "%depreciation%mach%")
+        };
+
+        let cost = Self::lookup_postable_code(pool, cost_pat, "120103").await?;
+        let accum = Self::lookup_postable_code(pool, accum_pat, "120202").await?;
+        let exp = Self::lookup_postable_code(pool, exp_pat, "540300").await?;
+        Ok((cost, accum, exp))
+    }
+
+    async fn resolve_capitalization_credit(
+        pool: &PgPool,
+        financing: Option<&str>,
+    ) -> Result<String, AppError> {
+        let f = financing.unwrap_or("Cash").to_lowercase();
+        if f.contains("supplier") || f.contains("credit") {
+            return Self::lookup_postable_code(pool, "%accounts payable%", "210100").await;
+        }
+        if f.contains("loan") || f.contains("finance") {
+            // Prefer equipment/term loan liability; fall back to bank loan / AP
+            if let Ok(code) = Self::lookup_postable_code(pool, "%equipment loan%", "220200").await {
+                return Ok(code);
+            }
+            if let Ok(code) = Self::lookup_postable_code(pool, "%bank loan%", "220100").await {
+                return Ok(code);
+            }
+            return Self::lookup_postable_code(pool, "%accounts payable%", "210100").await;
+        }
+        // Cash / Bank settlement — prefer bank, then cash on hand
+        if let Ok(code) = Self::lookup_postable_code(pool, "%bank account%", "110200").await {
+            return Ok(code);
+        }
+        Self::lookup_postable_code(pool, "%cash on hand%", "110100").await
+    }
+
+    async fn lookup_postable_code(
+        pool: &PgPool,
+        name_ilike: &str,
+        fallback_code: &str,
+    ) -> Result<String, AppError> {
+        let found: Option<String> = sqlx::query_scalar(
+            r#"
+            SELECT code FROM accounting.accounts
+            WHERE is_active = TRUE AND is_postable = TRUE
+              AND name ILIKE $1
+            ORDER BY code
+            LIMIT 1
+            "#,
+        )
+        .bind(name_ilike)
+        .fetch_optional(pool)
+        .await
+        .map_err(AppError::Database)?;
+
+        if let Some(code) = found {
+            return Ok(code);
+        }
+
+        let by_code: Option<String> = sqlx::query_scalar(
+            r#"
+            SELECT code FROM accounting.accounts
+            WHERE is_active = TRUE AND is_postable = TRUE AND code = $1
+            LIMIT 1
+            "#,
+        )
+        .bind(fallback_code)
+        .fetch_optional(pool)
+        .await
+        .map_err(AppError::Database)?;
+
+        by_code.ok_or_else(|| {
+            AppError::Unprocessable(format!(
+                "No postable GL account matching '{name_ilike}' or code {fallback_code}"
+            ))
         })
     }
 
