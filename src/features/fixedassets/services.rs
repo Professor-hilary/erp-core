@@ -98,27 +98,32 @@ impl<R: FixedAssetRepository> FixedAssetService<R> {
             )));
         }
 
-        // Step 2: Compute total capitalized amount
-        // Prefer explicit capitalized_amount from the client when present.
-        // Otherwise: base original_cost + additional costs (installation, freight, …).
-        // When the client sends a full cost breakdown that already represents the
-        // capitalized total (sum of components ≈ original_cost), use that sum only
-        // so we do not double-count original_cost.
+        // Step 2: Compute total capitalized amount (system does the math)
+        // - With cost lines: sum(costs) is authoritative (purchase + installation + …).
+        // - Without cost lines: original_cost, or explicit capitalized_amount if given.
+        // - If both costs and capitalized_amount are sent, amounts must agree (tolerance 1);
+        //   this catches fat-finger totals while still letting the breakdown drive the GL.
         let base_cost: BigDecimal = asset.original_cost.clone();
-        let additional_total: BigDecimal = costs.as_ref().map_or(BigDecimal::zero(), |costs| {
+        let costs_sum: BigDecimal = costs.as_ref().map_or(BigDecimal::zero(), |costs| {
             costs.iter().map(|cost| cost.amount.clone()).sum()
         });
 
-        let total_capitalized = if let Some(ref explicit) = capitalized_amount {
-            explicit.clone()
-        } else if additional_total > BigDecimal::zero() {
-            // Breakdown provided: treat as the full capitalizable total when it
-            // meets or exceeds original_cost; else original + extras.
-            if additional_total >= base_cost {
-                additional_total.clone()
-            } else {
-                base_cost.clone() + additional_total.clone()
+        let total_capitalized = if costs_sum > BigDecimal::zero() {
+            if let Some(ref explicit) = capitalized_amount {
+                let diff = if &costs_sum >= explicit {
+                    costs_sum.clone() - explicit.clone()
+                } else {
+                    explicit.clone() - costs_sum.clone()
+                };
+                if diff > BigDecimal::from(1) {
+                    return Err(AppError::Unprocessable(format!(
+                        "capitalized_amount ({explicit}) does not match sum of cost lines ({costs_sum})"
+                    )));
+                }
             }
+            costs_sum
+        } else if let Some(ref explicit) = capitalized_amount {
+            explicit.clone()
         } else {
             base_cost.clone()
         };

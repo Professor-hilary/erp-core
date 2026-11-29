@@ -117,6 +117,12 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "TB after mixer capitalize: {s} {tb}");
     let rows = tb["data"].as_array().cloned().unwrap_or_default();
+    let num = |v: &serde_json::Value| -> f64 {
+        v.as_f64()
+            .or_else(|| v.as_i64().map(|i| i as f64))
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            .unwrap_or(0.0)
+    };
     let mach = rows.iter().find(|r| {
         r["code"].as_str() == Some("120103")
             || r["name"]
@@ -125,12 +131,19 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
                 .unwrap_or(false)
     });
     let mach_bal = mach
-        .and_then(|r| r["balance"].as_str().or_else(|| r["debit"].as_str()))
-        .and_then(|s| s.parse::<f64>().ok())
+        .map(|r| {
+            let b = num(&r["balance"]);
+            if b.abs() > 0.0 {
+                b.abs()
+            } else {
+                num(&r["debit"])
+            }
+        })
         .unwrap_or(0.0);
     assert!(
         mach_bal >= 14_000_000.0,
-        "expected Machinery & Equipment ≥ 15m after mixer capitalize, got {mach_bal}; row={mach:?}"
+        "expected Machinery & Equipment ≥ 15m after mixer capitalize, got {mach_bal}; row={mach:?}; tb_n={}",
+        rows.len()
     );
     println!("✓ mixer on TB under PPE (bal={mach_bal})");
 

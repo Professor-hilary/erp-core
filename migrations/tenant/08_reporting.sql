@@ -336,12 +336,17 @@ WITH signed AS (
         acc.category,
 
         -- Universal signed balance: + means debit, - means credit
-        COALESCE(SUM(te.debit) FILTER (WHERE te.created_at <= as_of), 0)
-      - COALESCE(SUM(te.credit) FILTER (WHERE te.created_at <= as_of), 0)
+        -- MUST use transactions.txn_date (economic date), not entry created_at
+        -- (wall-clock insert time). Otherwise TB as_of mid-year hides all journals
+        -- posted later in real time during tests or delayed backdated entry.
+        COALESCE(SUM(te.debit) FILTER (WHERE txn.txn_date <= as_of), 0)
+      - COALESCE(SUM(te.credit) FILTER (WHERE txn.txn_date <= as_of), 0)
         AS balance
     FROM accounting.accounts acc
     LEFT JOIN accounting.transaction_entries te
         ON te.account_uuid = acc.uuid
+    LEFT JOIN accounting.transactions txn
+        ON txn.uuid = te.transaction_uuid
     GROUP BY acc.code, acc.name, acc.category
 )
 
