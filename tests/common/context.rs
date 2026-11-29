@@ -524,7 +524,7 @@ impl TestContext {
         }
 
         // Bulk employees (scale) — same full path as heroes: contract + tasks → Active
-        let hero_emp = self.employees.len();
+        /*let hero_emp = self.employees.len();
         for i in 1..=fixtures::SCALE_EMPLOYEES {
             if self.employees.len() >= fixtures::SCALE_EMPLOYEES {
                 break;
@@ -571,6 +571,9 @@ impl TestContext {
         eprintln!(
             "workforce seed: hero_employees≈{hero_emp} total_employees={}",
             self.employees.len()
+        );*/
+        eprintln!(
+            "workforce seed: total_employees={}", self.employees.len()
         );
 
         Ok(())

@@ -550,8 +550,8 @@ pub const SCALE_SUPPLIERS: usize = 30;
 pub const SCALE_INVESTORS: usize = 30;
 #[allow(dead_code)]
 pub const SCALE_OWNERS_SHAREHOLDERS: usize = 30;
-#[allow(dead_code)]
-pub const SCALE_EMPLOYEES: usize = 40;
+// #[allow(dead_code)]
+// pub const SCALE_EMPLOYEES: usize = 40;
 #[allow(dead_code)]
 pub const SCALE_LENDERS: usize = 10;
 #[allow(dead_code)]

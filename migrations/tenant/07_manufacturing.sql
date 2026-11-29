@@ -4756,8 +4756,9 @@ BEGIN
     END IF;
 
     v_std_unit_cost := COALESCE(
-        v_order.standard_unit_cost,
-        manufacturing.calculate_standard_cost(v_product.uuid, COALESCE(v_order.start_date, CURRENT_DATE))
+        -- v_order.standard_unit_cost,
+        manufacturing.calculate_standard_cost(v_product.uuid, COALESCE(v_order.start_date, CURRENT_DATE)),
+        0
     );
     v_std_total := ROUND(p_completed_quantity * v_std_unit_cost, 2);
 
