@@ -1167,4 +1167,202 @@ impl<R: CapitalRepository> CapitalService<R> {
         tx.commit().await?;
         Ok(funding)
     }
+
+
+    // =========================================================================
+    // External equity acquisition (subsidiary / associate stake)
+    // =========================================================================
+
+    /// Acquire an external equity stake with partial cash settlement.
+    /// Registers: party → capital instrument → investment position → capital event,
+    /// and posts a balanced GL journal (investment / cash / unpaid liability).
+    pub async fn acquire_external_equity(
+        &self,
+        pool: &PgPool,
+        company_id: Uuid,
+        user_id: Uuid,
+        payload: &AcquireExternalEquity,
+    ) -> Result<AcquireExternalEquityResult, AppError> {
+        payload
+            .validate()
+            .map_err(|e| AppError::Unprocessable(e.to_string()))?;
+
+        if payload.total_consideration <= BigDecimal::zero() {
+            return Err(AppError::Unprocessable(
+                "total_consideration must be positive".into(),
+            ));
+        }
+        if payload.cash_paid < BigDecimal::zero()
+            || payload.cash_paid > payload.total_consideration
+        {
+            return Err(AppError::Unprocessable(
+                "cash_paid must be between 0 and total_consideration".into(),
+            ));
+        }
+        let unpaid = payload.total_consideration.clone() - payload.cash_paid.clone();
+
+        let mut tx = pool.begin().await?;
+
+        // 1. Target party (issuer of the shares we are buying)
+        let party = self
+            .repo
+            .create_party(
+                &mut tx,
+                company_id,
+                user_id,
+                &CreateParty {
+                    party_type: Some("ISSUER".into()),
+                    legal_name: payload.target_legal_name.clone(),
+                    role: Some("equity_investment_target".into()),
+                    short_name: payload
+                        .target_short_name
+                        .clone()
+                        .unwrap_or_else(|| payload.target_legal_name.clone()),
+                    registration_number: None,
+                    country_code: Some("UG".into()),
+                    is_related_party: Some(true),
+                },
+            )
+            .await?;
+
+        // 2. Capital instrument — external equity stake held by us
+        let instrument = self
+            .repo
+            .create_instrument(
+                &mut tx,
+                company_id,
+                user_id,
+                &CreateCapitalInstrument {
+                    instrument_code: payload.instrument_code.clone(),
+                    name: payload
+                        .instrument_name
+                        .clone()
+                        .unwrap_or_else(|| {
+                            format!("Equity stake — {}", payload.target_legal_name)
+                        }),
+                    instrument_family: "EQUITY".into(),
+                    instrument_type: "COMMON_EQUITY".into(),
+                    currency_id: payload.currency_id,
+                    original_principal: payload.total_consideration.clone(),
+                    face_value: Some(payload.total_consideration.clone()),
+                    issue_price: Some(payload.total_consideration.clone()),
+                    effective_date: payload.acquisition_date,
+                    maturity_date: None,
+                    is_perpetual: Some(true),
+                    ranking: Some("EQUITY".into()),
+                    is_callable: Some(false),
+                    is_putable: Some(false),
+                    is_convertible: Some(false),
+                    conversion_ratio: None,
+                    conversion_price: None,
+                    status: Some("active".into()),
+                    accounting_treatment: Some("investment_at_cost".into()),
+                    notes: payload.notes.clone(),
+                },
+            )
+            .await?;
+
+        // 3. Investment position register
+        let position_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO capital.investment_positions (
+                company_id, position_name, asset_class, instrument_id,
+                quantity, cost_basis, current_value, currency_id,
+                valuation_date, unrealized_pnl, status
+            )
+            VALUES ($1, $2, 'EQUITY', $3, $4, $5, $5, $6, $7, 0, 'open')
+            RETURNING id
+            "#,
+        )
+        .bind(company_id)
+        .bind(format!("Controlling stake — {}", payload.target_legal_name))
+        .bind(instrument.id)
+        .bind(payload.quantity.clone())
+        .bind(payload.total_consideration.clone())
+        .bind(payload.currency_id)
+        .bind(payload.acquisition_date)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        // 4. GL: Dr investment / Cr cash (paid) / Cr unpaid liability
+        use crate::features::capital::repository::{gl_line, post_gl};
+        let mut lines = vec![gl_line(
+            payload.investment_account_id,
+            payload.total_consideration.clone(),
+            BigDecimal::zero(),
+            &format!("Acquire equity stake — {}", payload.target_legal_name),
+        )];
+        if payload.cash_paid > BigDecimal::zero() {
+            lines.push(gl_line(
+                payload.cash_account_id,
+                BigDecimal::zero(),
+                payload.cash_paid.clone(),
+                "Cash allocation settled on equity acquisition",
+            ));
+        }
+        if unpaid > BigDecimal::zero() {
+            lines.push(gl_line(
+                payload.unpaid_liability_account_id,
+                BigDecimal::zero(),
+                unpaid.clone(),
+                "Unpaid share consideration (long-term)",
+            ));
+        }
+        let journal_serial = post_gl(
+            &mut tx,
+            &format!("EQ-ACQ-{}", payload.instrument_code),
+            &format!(
+                "External equity acquisition — {} (cash {} / unpaid {})",
+                payload.target_legal_name, payload.cash_paid, unpaid
+            ),
+            user_id,
+            payload.acquisition_date,
+            lines,
+        )
+        .await?;
+
+        // 5. Capital event for the audit trail
+        let event = self
+            .repo
+            .create_event(
+                &mut tx,
+                company_id,
+                user_id,
+                &CreateCapitalEvent {
+                    instrument_id: Some(instrument.id),
+                    event_type: "EQUITY_ACQUISITION".into(),
+                    event_date: payload.acquisition_date,
+                    effective_date: Some(payload.acquisition_date),
+                    amount: Some(payload.total_consideration.clone()),
+                    currency_id: Some(payload.currency_id),
+                    shares: payload
+                        .quantity
+                        .as_ref()
+                        .and_then(|q| q.to_string().parse::<f64>().ok().map(|f| f as i64)),
+                    description: Some(format!(
+                        "Controlling stake in {}; cash {}; unpaid {}",
+                        payload.target_legal_name, payload.cash_paid, unpaid
+                    )),
+                    capital_contrib_acc: None,
+                    cash_account: Some(payload.cash_account_id),
+                    related_party_id: Some(party.id),
+                    journal_entry_id: Some(journal_serial),
+                },
+            )
+            .await?;
+
+        tx.commit().await?;
+
+        Ok(AcquireExternalEquityResult {
+            party_id: party.id,
+            instrument_id: instrument.id,
+            position_id,
+            event_id: event.id,
+            journal_serial,
+            total_consideration: payload.total_consideration.clone(),
+            cash_paid: payload.cash_paid.clone(),
+            unpaid_liability: unpaid,
+        })
+    }
+
 }

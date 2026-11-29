@@ -15,7 +15,7 @@ CREATE TABLE capital.parties (
     serial_id       bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
     company_id      UUID,                             -- null = external party
     party_type      TEXT NOT NULL CHECK (party_type IN (
-                        'LENDER', 'INVESTOR', 'SHAREHOLDER', 'GUARANTOR',
+                        'LENDER', 'INVESTOR', 'SHAREHOLDER', 'GUARANTOR', 'ISSUER',
                         'AGENT', 'TRUSTEE', 'RATING_AGENCY', 'OTHER'
                     )),
     legal_name      TEXT NOT NULL,
@@ -99,7 +99,7 @@ CREATE TABLE capital.capital_events (
                             'INTEREST_PAYMENT', 'AMORTIZATION', 'REPRICING',
                             'REFINANCING', 'CONVERSION', 'CALL', 'PUT',
                             'BUYBACK', 'CANCELLATION', 'COVENANT_BREACH',
-                            'WAIVER', 'AMENDMENT', 'RESTRUCTURE',
+                            'WAIVER', 'AMENDMENT', 'RESTRUCTURE', 'EQUITY_ACQUISITION',
                             'DIVIDEND_DECLARATION', 'DIVIDEND_PAYMENT',
                             'SHARE_ISSUE', 'SHARE_TRANSFER', 'BONUS_ISSUE',
                             'STOCK_SPLIT', 'REVERSE_SPLIT', 'WRITE_OFF',

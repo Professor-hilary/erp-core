@@ -259,10 +259,8 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
             json!({
                 "asset_uuid": van_id,
                 "date": "2026-01-10",
-                "capitalized_amount": "45000000",
-                "costs": [
-                    {"description": "Purchase", "amount": "45000000"}
-                ]
+                // original_cost is the purchase; no cost lines restating it
+                "capitalized_amount": "45000000"
             }),
         )
         .await

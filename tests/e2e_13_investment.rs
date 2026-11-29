@@ -149,12 +149,24 @@ async fn investment_case_pipeline() -> E2eResult<()> {
 /// - Cash allocation settled now: UGX 50,000,000
 /// - Balance as long-term liability (unpaid share consideration): UGX 50,000,000
 ///
-/// Also sweeps UGX 90,000,000 from Cash on Hand into Bank (excess cash at hand).
+/// Board acquisition of a controlling stake in ABG Manufacturers via the **capital module**
+/// (party → instrument → investment position → capital event → GL), not a raw weekend journal.
+///
+/// Economics:
+/// - Total consideration (incl. 5% premium): UGX 100,000,000
+/// - Cash allocation settled now: UGX 50,000,000
+/// - Unpaid share consideration (long-term liability): UGX 50,000,000
+///
+/// Treasury: bank UGX 90,000,000 of excess cash on hand.
 #[tokio::test]
 async fn abg_controlling_stake_purchase() -> E2eResult<()> {
     let ctx = TestContext::from_saved_state().await?;
 
-    // --- Accounts: equity investment + unpaid share liability ---
+    let ugx = ctx
+        .currency_id("UGX")
+        .ok_or("UGX missing — run e2e_02")?;
+
+    // --- CoA accounts for the stake ---
     let (s, body) = ctx
         .client
         .post(
@@ -163,7 +175,7 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
                 "name": "Equity Investment — ABG Manufacturers",
                 "category": "asset",
                 "code": "120601",
-                "normal_balance": "debit",
+                "normal_balance": "dr",
                 "parent_code": "120600",
                 "is_contra": false,
                 "cash_flow_category": "investing"
@@ -173,7 +185,6 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "create ABG investment account: {s} {body}");
     let inv_acct = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
-    println!("✓ ABG investment account {inv_acct} code=120601");
 
     let (s, body) = ctx
         .client
@@ -183,7 +194,7 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
                 "name": "Unpaid Share Consideration — ABG",
                 "category": "liability",
                 "code": "220501",
-                "normal_balance": "credit",
+                "normal_balance": "cr",
                 "parent_code": "220500",
                 "is_contra": false,
                 "cash_flow_category": null
@@ -193,7 +204,6 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "create unpaid stock liability: {s} {body}");
     let liab_acct = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
-    println!("✓ unpaid stock liability {liab_acct} code=220501");
 
     let (s, accounts) = ctx
         .client
@@ -214,45 +224,55 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
     let bank_uuid = find("110200")?;
     let cash_uuid = find("110100")?;
 
-    // Total investment 100m = 50m cash + 50m unpaid long-term stock liability
+    // --- Capital-module acquisition (not /api/transactions/create) ---
     let (s, body) = ctx
         .client
         .post(
-            "/api/transactions/create",
+            "/api/capital/investments/acquire",
             json!({
-                "txn_date": "2026-03-15",
-                "reference": "INV-ABG-CTRL-2026",
-                "description": "Controlling stake ABG Manufacturers: 100m total (50m cash + 50m unpaid stock @ 5% premium)",
-                "module": "investment",
-                "posted": true,
-                "lines": [
-                    {
-                        "account_uuid": inv_acct,
-                        "debit": 100_000_000,
-                        "credit": 0,
-                        "memo": "Equity investment — ABG Manufacturers (controlling stake)"
-                    },
-                    {
-                        "account_uuid": bank_uuid,
-                        "debit": 0,
-                        "credit": 50_000_000,
-                        "memo": "Cash allocation settled for ABG shares"
-                    },
-                    {
-                        "account_uuid": liab_acct,
-                        "debit": 0,
-                        "credit": 50_000_000,
-                        "memo": "Unpaid share consideration — ABG (long-term)"
-                    }
-                ]
+                "target_legal_name": "ABG Manufacturers Limited",
+                "target_short_name": "ABG",
+                "instrument_code": "EQ-ABG-CTRL-2026",
+                "instrument_name": "Controlling ordinary stake — ABG Manufacturers",
+                "acquisition_date": "2026-03-15",
+                "currency_id": ugx,
+                "total_consideration": "100000000",
+                "cash_paid": "50000000",
+                "quantity": "510000",
+                "investment_account_id": inv_acct,
+                "cash_account_id": bank_uuid,
+                "unpaid_liability_account_id": liab_acct,
+                "notes": "Board-approved vertical integration; 5% premium on 50%-of-value stake; 50% cash / 50% deferred"
             }),
         )
         .await
         .map_err(|e| e.to_string())?;
-    assert!(ok(s), "post ABG purchase journal: {s} {body}");
-    println!("✓ ABG purchase: Dr investment 100m / Cr bank 50m / Cr unpaid 50m");
+    assert!(ok(s), "capital acquire ABG: {s} {body}");
+    let data = &body["data"];
+    assert!(data["instrument_id"].as_str().is_some(), "instrument_id missing: {body}");
+    assert!(data["position_id"].as_str().is_some(), "position_id missing: {body}");
+    assert!(data["event_id"].as_str().is_some(), "event_id missing: {body}");
+    println!(
+        "✓ ABG via capital module instrument={} position={} journal={}",
+        data["instrument_id"], data["position_id"], data["journal_serial"]
+    );
 
-    // Sweep excess cash at hand into bank (90m)
+    // Capital register read-backs
+    let (s, inst) = ctx
+        .client
+        .get("/api/capital/instruments")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "list instruments: {s}");
+    let has_abg = inst["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|i| i["instrument_code"].as_str() == Some("EQ-ABG-CTRL-2026"));
+    assert!(has_abg, "ABG instrument not listed");
+    println!("✓ ABG instrument on capital register");
+
+    // Treasury: bank excess cash on hand
     let (s, body) = ctx
         .client
         .post(
@@ -315,4 +335,3 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
     println!("✅ abg_controlling_stake_purchase OK for {}", ctx.company_name);
     Ok(())
 }
-

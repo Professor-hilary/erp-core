@@ -1054,3 +1054,40 @@ pub struct CreateFundingRequirement {
     pub preferred_source: Option<String>,
     pub status: Option<String>,
 }
+
+
+/// External equity / subsidiary acquisition through the capital module
+/// (not a raw GL journal). Total consideration = cash_paid + unpaid_liability.
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct AcquireExternalEquity {
+    /// Legal name of the target (e.g. ABG Manufacturers)
+    pub target_legal_name: String,
+    pub target_short_name: Option<String>,
+    pub instrument_code: String,
+    pub instrument_name: Option<String>,
+    pub acquisition_date: NaiveDate,
+    pub currency_id: Uuid,
+    /// Full cost of the stake (incl. premium)
+    pub total_consideration: BigDecimal,
+    /// Cash settled now (allocation)
+    pub cash_paid: BigDecimal,
+    /// Shares / units acquired if known
+    pub quantity: Option<BigDecimal>,
+    pub investment_account_id: Uuid,
+    pub cash_account_id: Uuid,
+    pub unpaid_liability_account_id: Uuid,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AcquireExternalEquityResult {
+    pub party_id: Uuid,
+    pub instrument_id: Uuid,
+    pub position_id: Uuid,
+    pub event_id: Uuid,
+    pub journal_serial: i64,
+    pub total_consideration: BigDecimal,
+    pub cash_paid: BigDecimal,
+    pub unpaid_liability: BigDecimal,
+}
+

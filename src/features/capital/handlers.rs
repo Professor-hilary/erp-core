@@ -38,6 +38,10 @@ pub fn router() -> Router<Arc<AppState>> {
             post(create_instrument).get(list_instruments),
         )
         .route(
+            "/investments/acquire",
+            post(acquire_external_equity),
+        )
+        .route(
             "/instruments/{id}",
             get(get_instrument).put(update_instrument),
         )
@@ -973,3 +977,26 @@ async fn add_project_funding(
         .await?;
     Ok(ApiResponse::created(funding, "Project funding recorded"))
 }
+
+
+async fn acquire_external_equity(
+    Extension(user): Extension<AuthenticatedTenant>,
+    Extension(actor): Extension<Actor>,
+    Json(payload): Json<AcquireExternalEquity>,
+) -> Result<Response, AppError> {
+    actor.require_module(Module::Capital)?;
+    actor.require("capital.manage")?;
+    let result = service()
+        .acquire_external_equity(
+            &user.tenant_pool,
+            user.company_id,
+            user.user_id,
+            &payload,
+        )
+        .await?;
+    Ok(ApiResponse::created(
+        result,
+        "External equity stake acquired through capital module",
+    ))
+}
+
