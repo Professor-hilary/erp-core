@@ -538,10 +538,11 @@ async fn manufacturing_flow() -> E2eResult<()> {
     println!("✓ repeat full issue rejected or no-op");
 
     // =========================================================================
-    // 7. Apply direct labor — certify amount
-    //    WC-ASSY 15k/h: (15 + 30*10)/60 * 15000 = 78750
-    //    WC-FINISH 12k/h: (10 + 20*10)/60 * 12000 = 42000
-    //    Total applied labour = 120750
+    // 7. Apply direct labor — certify amount (unified std-hours formula)
+    //    hours = (setup+run) * (qty/base) / 60
+    //    WC-ASSY:  (15+30)*10/60 * 15000 = 112500
+    //    WC-FINISH:(10+20)*10/60 * 12000 = 60000
+    //    Total applied labour = 172500
     // =========================================================================
     let (s, body) = ctx
         .client
@@ -557,14 +558,15 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert!(ok(s), "apply direct labor: {s} {body}");
     let labor_amt = dec(&body["data"]["amount"]);
     if labor_amt > 0.0 {
-        assert_approx(labor_amt, 120_750.0, 1.0, "applied direct labour");
+        assert_approx(labor_amt, 172_500.0, 1.0, "applied direct labour");
         println!("✓ direct labor applied amount={labor_amt}");
     } else {
         println!("✓ direct labor applied (amount not in response body)");
     }
 
     // =========================================================================
-    // 8. Predetermined OH: rate = 12_000_000/800 = 15_000; 10h → 150_000
+    // 8. Predetermined OH from routing (no free-form base_hours under standard)
+    //    ASSY DirectLaborHours: (15+30)*10/60 = 7.5h × 15000 = 112500
     // =========================================================================
     let (s, body) = ctx
         .client
@@ -572,7 +574,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
             "/api/manufacturing/apply/overhead/applied",
             json!({
                 "production_order": order_no,
-                "base_hours": "10",
                 "allocation_base": "DirectLaborHours"
             }),
         )
@@ -581,14 +582,14 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert!(ok(s), "apply overhead: {s} {body}");
     let oh_amt = dec(&body["data"]["amount"]);
     if oh_amt > 0.0 {
-        assert_approx(oh_amt, 150_000.0, 1.0, "applied overhead");
+        assert_approx(oh_amt, 112_500.0, 1.0, "applied overhead from routing hours");
         println!("✓ applied overhead amount={oh_amt}");
     } else {
         println!("✓ applied overhead (predetermined)");
     }
 
     // =========================================================================
-    // 9. Actual overhead 140000 (under-applied vs 150000 applied)
+    // 9. Actual overhead 140000 (over-applied vs 112500 routing OH)
     // =========================================================================
     let (s, body) = ctx
         .client
@@ -1301,7 +1302,7 @@ async fn manufacturing_labour_std_only_no_false_actual() -> E2eResult<()> {
 }
 
 /// Standard applied + actual timesheet on the SAME order — exact variance.
-/// Applied (routing qty 10) = 120,750; actual = 9h × 15,000 = 135,000; variance = 14,250 U.
+/// Applied (routing qty 10, unified hours) = 172,500; actual = 9h × 15,000 = 135,000; variance = -37,500 U.
 #[tokio::test]
 async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
     let ctx = TestContext::from_saved_state().await?;
@@ -1456,7 +1457,7 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
     let cost_var = dec(sum["data"].get("labour_cost_variance").unwrap_or(&json!(0)));
     assert_approx(applied, 120_750.0, 1.0, "applied still 120750");
     assert_approx(actual, 135_000.0, 1.0, "actual 9h×15k");
-    assert_approx(cost_var, 14_250.0, 1.0, "unfavourable variance 14250");
+    assert_approx(cost_var, -37_500.0, 1.0, "labour variance actual-std");
     println!("✓ std+actual applied={applied} actual={actual} variance={cost_var}");
 
     let (s, var) = ctx

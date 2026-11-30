@@ -183,7 +183,10 @@ pub struct IssueMaterialDto {
 #[derive(Debug, Deserialize)]
 pub struct ApplyOverheadDto {
     pub production_order: String,
-    pub base_hours: BigDecimal,
+    /// When None, activity hours are derived from the order's pinned routing
+    /// (standard costing). Explicit hours remain for actual/manual overrides.
+    #[serde(default)]
+    pub base_hours: Option<BigDecimal>,
     #[serde(default)]
     pub wip_account: Option<String>,
     #[serde(default)]

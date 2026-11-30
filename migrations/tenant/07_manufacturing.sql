@@ -4883,14 +4883,356 @@ BEGIN
             last_updated_at = now();
     END IF;
 
-    -- Standard-cost variances only under standard costing
+    -- Standard-cost variances: safe signature (skips labour var without ActualLabor)
     IF v_method = 'standard' AND v_new_completed >= v_order.quantity_ordered THEN
         PERFORM manufacturing.calculate_and_post_variances(
-            p_order_uuid, p_user, v_wip_uuid, p_mfg_mat_var_account,
-            p_mfg_lab_var_account, p_mfg_moh_var_account, p_completion_date
+            p_order_uuid,
+            p_user,
+            p_completion_date,
+            p_wip_account,
+            p_mfg_mat_var_account,
+            p_mfg_lab_var_account,
+            p_mfg_moh_var_account
         );
     END IF;
 
     RETURN (SELECT uuid FROM accounting.transactions WHERE serial_id = v_txn_serial);
 END;
 $$;
+
+
+-- =============================================================================
+-- Standard-costing integrity: stocked SA default, unified hours, safe variances
+-- =============================================================================
+
+CREATE OR REPLACE FUNCTION manufacturing.explode_bom(
+    p_bom_uuid   uuid,
+    p_qty        numeric DEFAULT 1,
+    p_path       uuid[]  DEFAULT ARRAY[]::uuid[]
+)
+RETURNS TABLE (
+    level               int,
+    component_item_uuid uuid,
+    quantity_required   numeric,
+    is_leaf             boolean,
+    is_phantom          boolean,
+    source_bom_uuid     uuid,
+    path                uuid[]
+)
+LANGUAGE plpgsql
+AS $fn$
+BEGIN
+    IF p_bom_uuid = ANY(p_path) THEN
+        RAISE EXCEPTION 'Circular BOM detected: %', p_path || p_bom_uuid;
+    END IF;
+
+    RETURN QUERY
+    WITH RECURSIVE bom_tree AS (
+        SELECT
+            1 AS level,
+            bl.component_item_uuid,
+            (bl.quantity_per * bl.scrap_factor * p_qty)::numeric AS quantity_required,
+            bl.is_phantom,
+            COALESCE(bl.child_bom_uuid, child_bh.uuid) AS child_bom,
+            bl.bom_header_uuid AS source_bom_uuid,
+            p_path || p_bom_uuid AS path
+        FROM manufacturing.bom_lines bl
+        LEFT JOIN manufacturing.bom_headers child_bh
+               ON child_bh.product_item_uuid = bl.component_item_uuid
+              AND child_bh.is_active
+              AND (child_bh.is_default OR bl.child_bom_uuid IS NOT NULL)
+        WHERE bl.bom_header_uuid = p_bom_uuid
+
+        UNION ALL
+
+        SELECT
+            bt.level + 1,
+            bl2.component_item_uuid,
+            (bl2.quantity_per * bl2.scrap_factor * bt.quantity_required)::numeric,
+            bl2.is_phantom,
+            COALESCE(bl2.child_bom_uuid, child_bh2.uuid),
+            bl2.bom_header_uuid,
+            bt.path || bt.child_bom
+        FROM bom_tree bt
+        JOIN manufacturing.bom_lines bl2
+          ON bl2.bom_header_uuid = bt.child_bom
+        LEFT JOIN manufacturing.bom_headers child_bh2
+               ON child_bh2.product_item_uuid = bl2.component_item_uuid
+              AND child_bh2.is_active
+              AND (child_bh2.is_default OR bl2.child_bom_uuid IS NOT NULL)
+        WHERE bt.child_bom IS NOT NULL
+          AND COALESCE(bt.is_phantom, false) = true
+          AND NOT (bt.child_bom = ANY(bt.path))
+    )
+    SELECT
+        t.level,
+        t.component_item_uuid,
+        t.quantity_required,
+        (t.child_bom IS NULL OR COALESCE(t.is_phantom, false) = false) AS is_leaf,
+        t.is_phantom,
+        t.source_bom_uuid,
+        t.path
+    FROM bom_tree t;
+END;
+$fn$;
+
+CREATE OR REPLACE FUNCTION manufacturing.routing_standard_hours(
+    p_routing_uuid uuid,
+    p_quantity     numeric
+) RETURNS TABLE (
+    work_center       text,
+    allocation_base   text,
+    labor_rate        numeric,
+    hours             numeric
+)
+LANGUAGE sql
+STABLE
+AS $fn$
+    SELECT
+        ro.work_center,
+        wc.allocation_base,
+        wc.labor_rate,
+        (
+            (COALESCE(ro.setup_time_minutes, 0) + COALESCE(ro.run_time_minutes, 0))
+            * (p_quantity / COALESCE(NULLIF(r.base_quantity, 0), 1))
+        ) / 60.0 AS hours
+    FROM manufacturing.routing_operations ro
+    JOIN manufacturing.routings r ON r.uuid = ro.routing_uuid
+    JOIN manufacturing.work_centers wc ON wc.code = ro.work_center
+    WHERE ro.routing_uuid = p_routing_uuid
+    ORDER BY ro.sequence;
+$fn$;
+
+CREATE OR REPLACE FUNCTION manufacturing.calculate_standard_cost(
+    p_item_uuid uuid,
+    p_costing_date date DEFAULT CURRENT_DATE
+)
+RETURNS numeric(18,4)
+LANGUAGE plpgsql
+AS $fn$
+DECLARE
+    v_material_cost numeric := 0;
+    v_labor_cost    numeric := 0;
+    v_overhead_cost numeric := 0;
+    v_bom_uuid uuid;
+    v_routing_uuid uuid;
+BEGIN
+    SELECT bh.uuid INTO v_bom_uuid
+    FROM manufacturing.bom_headers bh
+    WHERE bh.product_item_uuid = p_item_uuid AND bh.is_active
+    ORDER BY bh.is_default DESC, bh.created_at DESC
+    LIMIT 1;
+
+    IF v_bom_uuid IS NOT NULL THEN
+        SELECT COALESCE(SUM(
+            e.quantity_required * COALESCE(
+                NULLIF(i.standard_cost, 0),
+                CASE WHEN EXISTS (
+                    SELECT 1 FROM manufacturing.bom_headers bh2
+                    WHERE bh2.product_item_uuid = e.component_item_uuid AND bh2.is_active
+                ) THEN manufacturing.calculate_standard_cost(e.component_item_uuid, p_costing_date)
+                ELSE 0 END
+            )
+        ), 0)
+        INTO v_material_cost
+        FROM manufacturing.explode_bom(v_bom_uuid, 1) e
+        JOIN inventory.items i ON i.uuid = e.component_item_uuid
+        WHERE e.is_leaf = true;
+    END IF;
+
+    SELECT r.uuid INTO v_routing_uuid
+    FROM manufacturing.routings r
+    WHERE r.product_item_uuid = p_item_uuid AND r.status = 'active'
+    ORDER BY r.is_default DESC, r.created_at DESC
+    LIMIT 1;
+
+    IF v_routing_uuid IS NOT NULL THEN
+        SELECT COALESCE(SUM(h.hours * h.labor_rate), 0)
+        INTO v_labor_cost
+        FROM manufacturing.routing_standard_hours(v_routing_uuid, 1) h;
+
+        SELECT COALESCE(SUM(h.hours * ohr.rate), 0)
+        INTO v_overhead_cost
+        FROM manufacturing.routing_standard_hours(v_routing_uuid, 1) h
+        JOIN LATERAL (
+            SELECT rate FROM manufacturing.overhead_rates ohr
+            WHERE ohr.is_active
+              AND ohr.allocation_base = h.allocation_base
+              AND p_costing_date BETWEEN ohr.period_start AND ohr.period_end
+            ORDER BY ohr.period_start DESC, ohr.created_at DESC
+            LIMIT 1
+        ) ohr ON true;
+    END IF;
+
+    RETURN ROUND(v_material_cost + v_labor_cost + v_overhead_cost, 4);
+END;
+$fn$;
+
+CREATE OR REPLACE FUNCTION manufacturing.apply_direct_labor_from_routing(
+    p_production_order_uuid uuid,
+    p_wip_account_code      text,
+    p_labor_account_code    text,
+    p_user                  uuid,
+    p_reference             text DEFAULT NULL
+) RETURNS manufacturing.cost_applications
+LANGUAGE plpgsql
+AS $fn$
+DECLARE
+    v_order manufacturing.production_orders%ROWTYPE;
+    v_routing_uuid uuid;
+    v_total_hours numeric := 0;
+    v_total_labor_cost numeric(18,2) := 0;
+    v_wip_account_uuid uuid;
+    v_labor_account_uuid uuid;
+    v_txn_serial bigint;
+    v_application manufacturing.cost_applications%ROWTYPE;
+BEGIN
+    SELECT * INTO STRICT v_order
+    FROM manufacturing.production_orders WHERE uuid = p_production_order_uuid FOR UPDATE;
+
+    IF v_order.status NOT IN ('Planned', 'In Progress') THEN
+        RAISE EXCEPTION 'Order must be Planned or In Progress to apply labour';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM manufacturing.cost_applications
+        WHERE production_order_uuid = p_production_order_uuid AND type = 'DirectLabor'
+    ) THEN
+        SELECT * INTO v_application FROM manufacturing.cost_applications
+        WHERE production_order_uuid = p_production_order_uuid AND type = 'DirectLabor'
+        ORDER BY applied_at DESC LIMIT 1;
+        RETURN v_application;
+    END IF;
+
+    v_routing_uuid := v_order.routing_uuid;
+    IF v_routing_uuid IS NULL THEN
+        SELECT r.uuid INTO v_routing_uuid FROM manufacturing.routings r
+        WHERE r.product_item_uuid = v_order.product_item_uuid AND r.status = 'active'
+        ORDER BY r.is_default DESC, r.created_at DESC LIMIT 1;
+    END IF;
+    IF v_routing_uuid IS NULL THEN
+        RAISE EXCEPTION 'No routing for production order %', v_order.order_number;
+    END IF;
+
+    SELECT COALESCE(SUM(h.hours), 0), COALESCE(SUM(h.hours * h.labor_rate), 0)
+    INTO v_total_hours, v_total_labor_cost
+    FROM manufacturing.routing_standard_hours(v_routing_uuid, v_order.quantity_ordered) h;
+
+    v_total_labor_cost := ROUND(v_total_labor_cost, 2);
+    IF v_total_labor_cost <= 0 THEN
+        RAISE EXCEPTION 'Routing labour cost is zero for order %', v_order.order_number;
+    END IF;
+
+    v_wip_account_uuid := accounting.resolve_account_ref(p_wip_account_code);
+    v_labor_account_uuid := accounting.resolve_account_ref(p_labor_account_code);
+
+    v_txn_serial := accounting.post_transaction(
+        format('DL-%s', v_order.order_number),
+        format('Direct labor for order %s: %s hrs%s',
+            v_order.order_number, to_char(v_total_hours, 'FM999999990.00'),
+            COALESCE(' - ' || p_reference, '')),
+        p_user, 'manufacturing', CURRENT_DATE,
+        jsonb_build_array(
+            jsonb_build_object('account_ref', v_wip_account_uuid, 'debit', v_total_labor_cost, 'credit', 0),
+            jsonb_build_object('account_ref', v_labor_account_uuid, 'debit', 0, 'credit', v_total_labor_cost)
+        )
+    );
+
+    INSERT INTO manufacturing.cost_applications (
+        production_order_uuid, type, amount, reference, applied_at, source_account, destination_account
+    ) VALUES (
+        p_production_order_uuid, 'DirectLabor', v_total_labor_cost,
+        format('Routing labor: %s hrs%s', to_char(v_total_hours, 'FM999999990.00'), COALESCE(' - ' || p_reference, '')),
+        now(), v_labor_account_uuid, v_wip_account_uuid
+    ) RETURNING * INTO v_application;
+
+    UPDATE manufacturing.production_orders SET updated_at = now() WHERE uuid = p_production_order_uuid;
+    RETURN v_application;
+END;
+$fn$;
+
+CREATE OR REPLACE FUNCTION manufacturing.apply_overhead_to_order(
+    p_production_order      text,
+    p_activity_amount       numeric,
+    p_wip_account           text,
+    p_overhead_control_code text,
+    p_allocation_rate       text,
+    p_user                  uuid
+) RETURNS manufacturing.cost_applications
+LANGUAGE plpgsql
+AS $fn$
+DECLARE
+    v_rate numeric(18,6);
+    v_activity numeric(18,6);
+    v_applied_amount numeric(18,2);
+    v_wip_account_uuid uuid;
+    v_overhead_control_uuid uuid;
+    v_txn_serial_id bigint;
+    v_order manufacturing.production_orders%ROWTYPE;
+    v_application manufacturing.cost_applications%ROWTYPE;
+    v_routing_uuid uuid;
+BEGIN
+    SELECT * INTO STRICT v_order FROM manufacturing.production_orders
+    WHERE order_number = p_production_order FOR UPDATE;
+
+    v_activity := p_activity_amount;
+    IF v_activity IS NULL THEN
+        v_routing_uuid := v_order.routing_uuid;
+        IF v_routing_uuid IS NULL THEN
+            SELECT r.uuid INTO v_routing_uuid FROM manufacturing.routings r
+            WHERE r.product_item_uuid = v_order.product_item_uuid AND r.status = 'active'
+            ORDER BY r.is_default DESC, r.created_at DESC LIMIT 1;
+        END IF;
+        IF v_routing_uuid IS NULL THEN
+            RAISE EXCEPTION 'No routing to derive overhead activity for order %', p_production_order;
+        END IF;
+        SELECT COALESCE(SUM(h.hours), 0) INTO v_activity
+        FROM manufacturing.routing_standard_hours(v_routing_uuid, v_order.quantity_ordered) h
+        WHERE h.allocation_base = p_allocation_rate;
+        IF v_activity IS NULL OR v_activity <= 0 THEN
+            RAISE EXCEPTION 'No routing hours for allocation base % on order %',
+                p_allocation_rate, p_production_order;
+        END IF;
+    END IF;
+
+    SELECT rate INTO v_rate FROM manufacturing.overhead_rates
+    WHERE is_active AND allocation_base = p_allocation_rate
+      AND COALESCE(v_order.start_date, CURRENT_DATE) BETWEEN period_start AND period_end
+    ORDER BY period_start DESC, created_at DESC LIMIT 1;
+
+    IF v_rate IS NULL THEN
+        RAISE EXCEPTION 'No active predetermined overhead rate for base % covering date %',
+            p_allocation_rate, COALESCE(v_order.start_date, CURRENT_DATE);
+    END IF;
+
+    v_applied_amount := ROUND(v_activity * v_rate, 2);
+    v_wip_account_uuid := accounting.resolve_account_ref(p_wip_account);
+    v_overhead_control_uuid := accounting.resolve_account_ref(p_overhead_control_code);
+
+    v_txn_serial_id := accounting.post_transaction(
+        'OVERHEAD-APPLY-' || v_order.order_number,
+        'Applied Manufacturing Overhead',
+        p_user, 'manufacturing', CURRENT_DATE,
+        jsonb_build_array(
+            jsonb_build_object('account_ref', v_wip_account_uuid, 'debit', v_applied_amount, 'credit', 0,
+                'memo', format('OH %s activity %s x rate %s', p_production_order, v_activity, v_rate)),
+            jsonb_build_object('account_ref', v_overhead_control_uuid, 'debit', 0, 'credit', v_applied_amount,
+                'memo', format('OH %s activity %s x rate %s', p_production_order, v_activity, v_rate))
+        )
+    );
+
+    INSERT INTO manufacturing.cost_applications (
+        production_order_uuid, type, amount, reference, source_account, destination_account, applied_at
+    ) VALUES (
+        v_order.uuid, 'AppliedOverhead', v_applied_amount,
+        format('Applied at rate %s x activity %s', v_rate, v_activity),
+        v_overhead_control_uuid, v_wip_account_uuid, now()
+    ) RETURNING * INTO v_application;
+
+    UPDATE manufacturing.production_orders SET updated_at = now() WHERE uuid = v_order.uuid;
+    RETURN v_application;
+END;
+$fn$;
+
+DROP FUNCTION IF EXISTS manufacturing.calculate_and_post_variances(uuid, uuid, uuid, text, text, text, date);
+

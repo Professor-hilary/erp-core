@@ -373,7 +373,7 @@ impl ManufacturingRepo {
             ",
         )
         .bind(dto.production_order)
-        .bind(dto.base_hours)
+        .bind(dto.base_hours) // Option<BigDecimal> → NULL derives routing hours
         .bind(dto.wip_account.as_deref().unwrap_or(""))
         .bind(dto.overhead_control_account.as_deref().unwrap_or(""))
         .bind(dto.allocation_base)
