@@ -6,6 +6,14 @@ use common::{
     fixtures::{self, FG_CARGO_MULE, RMS, SA_CTRL_CORE, SA_PROP_GROUND},
 };
 use serde_json::json;
+use std::sync::{Mutex, OnceLock};
+
+/// All tests in this file share one tenant / company state.
+/// Parallel runs race inventory, POs, timesheets and labour summaries.
+fn e2e_mfg_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
 
 fn ok(status: reqwest::StatusCode) -> bool {
     status.is_success() || status.as_u16() == 201
@@ -75,8 +83,110 @@ async fn uuid_by_sku(ctx: &TestContext, sku: &str) -> Result<String, String> {
         .ok_or_else(|| format!("sku {sku} not found — run e2e_05"))
 }
 
+
+/// Manufacture a stocked (non-phantom) assembly into the given warehouse so a
+/// parent order can issue it. BOM must already exist; RM stock must cover the
+/// leaf requirements. Completes into `warehouse_serial` (typically WH-RM).
+async fn manufacture_into_warehouse(
+    ctx: &TestContext,
+    product_uuid: &str,
+    qty: &str,
+    warehouse_serial: i64,
+    label: &str,
+) -> Result<(), String> {
+    let order_no = format!(
+        "PO-{}-{}",
+        label,
+        chrono::Utc::now().timestamp_millis()
+    );
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/manufacturing/create/production-order",
+            json!({
+                "order_number": order_no,
+                "product_item_uuid": product_uuid,
+                "quantity_ordered": qty,
+                "start_date": "2026-01-08",
+                "expected_completion_date": "2026-01-14"
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "create {label} PO: {s} {body}");
+    let po = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/manufacturing/apply/direct/material",
+            json!({
+                "warehouse_serial_id": warehouse_serial,
+                "production_order_uuid": po
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "issue {label} materials: {s} {body}");
+
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/manufacturing/start-production",
+            json!({ "production_order_uuid": po }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(
+        ok(s)
+            || body
+                .pointer("/message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .contains("In Progress")
+            || body
+                .pointer("/data/status")
+                .and_then(|v| v.as_str())
+                == Some("In Progress"),
+        "start {label}: {s} {body}"
+    );
+
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/manufacturing/complete-production",
+            json!({
+                "production_order_uuid": po,
+                "completed_quantity": qty,
+                "fg_warehouse_serial": warehouse_serial
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(
+        ok(s),
+        "complete {label} into WH {warehouse_serial}: {s} {body}"
+    );
+    println!("✓ stocked {label} qty={qty} into warehouse_serial={warehouse_serial}");
+    Ok(())
+}
+
+/// Ensure CargoMule SAs exist in WH-RM before parent material issue.
+async fn ensure_cargo_mule_sas_stocked(
+    ctx: &TestContext,
+    sa_ctrl: &str,
+    sa_prop: &str,
+    warehouse_serial: i64,
+    qty: &str,
+) -> Result<(), String> {
+    manufacture_into_warehouse(ctx, sa_ctrl, qty, warehouse_serial, "SA-CTRL").await?;
+    manufacture_into_warehouse(ctx, sa_prop, qty, warehouse_serial, "SA-PROP").await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn manufacturing_flow() -> E2eResult<()> {
+    let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
 
     let ctx = TestContext::from_saved_state().await?;
 
@@ -487,6 +597,11 @@ async fn manufacturing_flow() -> E2eResult<()> {
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     println!("✓ production order {order_no} uuid={po_uuid}");
 
+    // Stocked SA default: manufacture subassemblies into WH-RM before parent issue
+    ensure_cargo_mule_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "10")
+        .await
+        .map_err(|e| e.to_string())?;
+
     // =========================================================================
     // 6. Bulk issue materials (BOM explode → Dr WIP / Cr RM on leaves only)
     // =========================================================================
@@ -724,6 +839,8 @@ async fn manufacturing_flow() -> E2eResult<()> {
 /// Stage 7: partial completion + operation execution + scrap path
 #[tokio::test]
 async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
+    let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
+
     let mut ctx = TestContext::from_saved_state().await?;
 
     let (s, inv) = ctx
@@ -735,6 +852,10 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
     let fg = find_item(&inv, "FG-CARGO-MULE")
         .map_err(|e| format!("{e} — run manufacturing_flow first"))?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
+    let sa_ctrl =
+        extract_uuid(find_item(&inv, SA_CTRL_CORE)?, &["uuid"]).map_err(|e| e.to_string())?;
+    let sa_prop =
+        extract_uuid(find_item(&inv, SA_PROP_GROUND)?, &["uuid"]).map_err(|e| e.to_string())?;
 
     // Issue from RM warehouse (WH-RM serial=1), not FG warehouse
     let warehouse_serial = inv["data"]
@@ -848,6 +969,10 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "create partial PO: {s} {body}");
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+
+    ensure_cargo_mule_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "4")
+        .await
+        .map_err(|e| e.to_string())?;
 
     let (s, body) = ctx
         .client
@@ -982,6 +1107,8 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
 /// Stage labour: actual timesheet path vs routing-applied labour
 #[tokio::test]
 async fn manufacturing_labour_actual_path() -> E2eResult<()> {
+    let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
+
     let ctx = TestContext::from_saved_state().await?;
 
     // Shared tenant: always force standard so gate tests cannot leak method
@@ -1226,6 +1353,8 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
 /// that only has routing-applied DirectLabor.
 #[tokio::test]
 async fn manufacturing_labour_std_only_no_false_actual() -> E2eResult<()> {
+    let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
+
     let ctx = TestContext::from_saved_state().await?;
 
     // Shared tenant: always force standard so gate tests cannot leak method
@@ -1305,6 +1434,8 @@ async fn manufacturing_labour_std_only_no_false_actual() -> E2eResult<()> {
 /// Applied (routing qty 10, unified hours) = 172,500; actual = 9h × 15,000 = 135,000; variance = -37,500 U.
 #[tokio::test]
 async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
+    let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
+
     let ctx = TestContext::from_saved_state().await?;
 
     // Shared tenant: always force standard so gate tests cannot leak method
@@ -1484,6 +1615,8 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
 /// Proves explode_bom + bulk issue across ≥40 leaf lines without changing CargoMule certs.
 #[tokio::test]
 async fn manufacturing_deep_bom_volume() -> E2eResult<()> {
+    let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
+
     let ctx = TestContext::from_saved_state().await?;
 
     // Shared tenant: always force standard so gate tests cannot leak method
@@ -1843,6 +1976,20 @@ async fn manufacturing_deep_bom_volume() -> E2eResult<()> {
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     println!("✓ deep PO {order_no}");
 
+    // Non-phantom intermediates must exist in WH-RM before parent issue
+    let wh = 1i64;
+    for (i, (_sku, mod_uuid)) in modules.iter().enumerate() {
+        manufacture_into_warehouse(&ctx, mod_uuid, "2", wh, &format!("MOD{}", i + 1))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    for (i, cmp_uuid) in component_uuids.iter().enumerate() {
+        manufacture_into_warehouse(&ctx, cmp_uuid, "2", wh, &format!("CMP{}", i + 1))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    println!("✓ deep intermediates stocked (modules + components) into WH-RM");
+
     let (s, body) = ctx
         .client
         .post(
@@ -1885,6 +2032,8 @@ async fn manufacturing_deep_bom_volume() -> E2eResult<()> {
 /// Does not create orders (policy is checked before repo). Always restores standard.
 #[tokio::test]
 async fn manufacturing_costing_method_gates() -> E2eResult<()> {
+    let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
+
     let ctx = TestContext::from_saved_state().await?;
 
     let (st, body) = ctx
@@ -1965,6 +2114,8 @@ async fn manufacturing_costing_method_gates() -> E2eResult<()> {
 /// (materials + timesheet labour + recognized OH) without routing applied labour.
 #[tokio::test]
 async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
+    let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
+
     let mut ctx = TestContext::from_saved_state().await?;
 
     let (st, body) = ctx
@@ -2147,6 +2298,14 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     println!("✓ actual-path PO {po_uuid}");
 
+    let sa_ctrl =
+        extract_uuid(find_item(&inv, SA_CTRL_CORE)?, &["uuid"]).map_err(|e| e.to_string())?;
+    let sa_prop =
+        extract_uuid(find_item(&inv, SA_PROP_GROUND)?, &["uuid"]).map_err(|e| e.to_string())?;
+    ensure_cargo_mule_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "1")
+        .await
+        .map_err(|e| e.to_string())?;
+
     let (s, body) = ctx
         .client
         .post(
@@ -2313,6 +2472,8 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
 /// Stage D: normal costing — actual materials/labour + predetermined OH; no std variances.
 #[tokio::test]
 async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
+    let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
+
     let mut ctx = TestContext::from_saved_state().await?;
 
     let (st, body) = ctx
@@ -2517,6 +2678,14 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
     assert!(ok(s), "create PO: {s} {body}");
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     println!("✓ normal-path PO {po_uuid}");
+
+    let sa_ctrl =
+        extract_uuid(find_item(&inv, SA_CTRL_CORE)?, &["uuid"]).map_err(|e| e.to_string())?;
+    let sa_prop =
+        extract_uuid(find_item(&inv, SA_PROP_GROUND)?, &["uuid"]).map_err(|e| e.to_string())?;
+    ensure_cargo_mule_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "1")
+        .await
+        .map_err(|e| e.to_string())?;
 
     let (s, body) = ctx
         .client
