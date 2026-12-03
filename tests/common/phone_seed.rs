@@ -1,4 +1,5 @@
 //! Chiefalry Phone factory seed: load JSON, expand variants, apply SCALE.
+#![allow(dead_code)]
 //!
 //! SCALE is driven by env `E2E_SEED` (u64). When unset, a fixed demo scale of 0.10
 //! is used so CI is deterministic. When set, scale is drawn log-uniform in
