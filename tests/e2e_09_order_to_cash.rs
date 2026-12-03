@@ -7,6 +7,81 @@ fn ok(status: reqwest::StatusCode) -> bool {
     status.is_success() || status.as_u16() == 201
 }
 
+fn dec(v: &serde_json::Value) -> f64 {
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        .unwrap_or(0.0)
+}
+
+/// After credit sales, AR control must hold the receivable and the allowance
+/// account must remain zero or credit-only (never the AR control).
+///
+/// CoA convention (post-rename):
+///   110301  Trade receivables / Accounts Receivable  (debit control)
+///   110302  Allowance for doubtful accounts            (credit contra)
+async fn assert_ar_control_not_allowance(ctx: &TestContext, as_of: &str) -> E2eResult<()> {
+    let (s, body) = ctx
+        .client
+        .get(&format!("/api/reports/trial-balance?as_of={as_of}"))
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "trial balance for AR assert: {s} {body}");
+
+    let rows = body["data"]
+        .as_array()
+        .or_else(|| body["data"]["rows"].as_array())
+        .or_else(|| body["accounts"].as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut ar_bal = 0.0_f64;
+    let mut allowance_bal = 0.0_f64;
+    let mut saw_ar = false;
+    let mut saw_allowance = false;
+
+    for row in &rows {
+        let code = row["code"]
+            .as_str()
+            .or_else(|| row["account_code"].as_str())
+            .unwrap_or("");
+        // Prefer signed balance; fall back to debit - credit.
+        let bal = if row.get("balance").is_some() {
+            dec(&row["balance"])
+        } else {
+            dec(row.get("debit").unwrap_or(&json!(0))) - dec(row.get("credit").unwrap_or(&json!(0)))
+        };
+
+        match code {
+            "110301" => {
+                saw_ar = true;
+                ar_bal = bal;
+            }
+            "110302" => {
+                saw_allowance = true;
+                allowance_bal = bal;
+            }
+            _ => {}
+        }
+    }
+
+    assert!(
+        saw_ar || ar_bal != 0.0,
+        "expected AR control 110301 on trial balance after credit sale"
+    );
+    assert!(
+        ar_bal > 0.0,
+        "AR control 110301 must be debit (receivable) after credit sale, got {ar_bal}"
+    );
+    // Allowance may be absent (0) or credit-only (negative if debit-positive convention).
+    assert!(
+        !saw_allowance || allowance_bal <= 0.0,
+        "allowance 110302 must be 0 or credit-only, got debit balance {allowance_bal} — \
+         credit sales must not post to the allowance account"
+    );
+    println!("✓ AR control 110301={ar_bal} allowance 110302={allowance_bal} (credit-only or zero)");
+    Ok(())
+}
+
 #[tokio::test]
 async fn order_to_cash() -> E2eResult<()> {
     let mut ctx = TestContext::from_saved_state().await?;
@@ -22,7 +97,6 @@ async fn order_to_cash() -> E2eResult<()> {
     );
     let customer_uuid = *ctx.customers.values().next().expect("customer");
 
-    // ----- Ensure we have a sellable stock item (reuse from P2P or create) -----
     let (s, items_body) = ctx
         .client
         .get("/api/inventory/list/inventory")
@@ -30,21 +104,14 @@ async fn order_to_cash() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inventory: {s} {items_body}");
 
-    //let stock_item_id = items_body["data"]
-    //    .as_array()
-    //    .and_then(|arr| arr.first())
-    //    .and_then(|i| i["serial_id"].as_i64())
-    //    .unwrap_or(0);
-
     let stock_item_id = items_body["data"]
         .as_array()
         .unwrap()
         .iter()
         .find(|i| i["sku"].as_str() == Some(FG_CARGO_MULE))
         .and_then(|i| i["serial_id"].as_i64())
-        .ok_or("FG-CARGO-MULE missing — run e2e_06")?;
+        .ok_or("FG-CARGO-MULE missing — run manufacturing seed first")?;
 
-    // ----- Create credit invoice (unposted) -----
     let invoice_number = format!("INV-{}", chrono::Utc::now().timestamp_millis());
     let (s, body) = ctx
         .client
@@ -83,17 +150,16 @@ async fn order_to_cash() -> E2eResult<()> {
         println!("✓ invoice total under 40% markup = {total}");
     }
 
-    // ----- Post credit invoice → AR + revenue + output VAT (+ stock/COGS via DB fn) -----
-    // Adjust codes if your COA differs.
+    // 110301 = Trade receivables (renamed); allowance is 110302.
     let (s, body) = ctx
         .client
         .post(
             "/api/sales/post/sale/invoice",
             json!({
                 "invoice_number": invoice_number,
-                "receivable_code": "110301",   // Accounts Receivable (adjust if needed)
+                "receivable_code": "110301",
                 "revenue_code": "410100",
-                "output_vat_code": "210701",   // Output VAT liability (adjust if needed)
+                "output_vat_code": "210701",
                 "cash_account_code": null
             }),
         )
@@ -102,7 +168,6 @@ async fn order_to_cash() -> E2eResult<()> {
     assert!(ok(s), "post invoice: {s} {body}");
     println!("✓ credit invoice posted");
 
-    // ----- List customer invoices -----
     let (s, body) = ctx
         .client
         .get(&format!("/api/sales/list/invoices/{customer_uuid}"))
@@ -113,11 +178,13 @@ async fn order_to_cash() -> E2eResult<()> {
     assert!(n >= 1, "expected at least one invoice");
     println!("✓ customer invoices n={n}");
 
-    // ----- Trial balance -----
     ctx.assert_trial_balance_ok("2026-01-31")
         .await
         .map_err(|e| e.to_string())?;
     println!("✓ trial balance OK after order-to-cash");
+
+    // Regression: AR control vs allowance (phone-factory assertion #3 early).
+    assert_ar_control_not_allowance(&ctx, "2026-01-31").await?;
 
     ctx.save_state().map_err(|e| e.to_string())?;
     println!("✅ order_to_cash OK for {}", ctx.company_name);

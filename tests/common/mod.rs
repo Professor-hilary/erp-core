@@ -1,6 +1,7 @@
 pub mod client;
 pub mod context;
 pub mod fixtures;
+pub mod phone_seed;
 pub mod state;
 
 use std::error::Error;

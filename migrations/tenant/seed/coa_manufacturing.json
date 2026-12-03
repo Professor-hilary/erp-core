@@ -61,6 +61,18 @@
         },
         {
             "code": "110301",
+            "name": "Trade Receivables",
+            "category": "asset",
+            "parent_code": "110300",
+            "normal_balance": "dr",
+            "is_contra": false,
+            "cash_flow_category": "working-capital",
+            "role_keys": [
+            	"trade_receivables"
+            ]
+        },
+        {
+            "code": "110302",
             "name": "Allowance for Doubtful Accounts",
             "category": "asset",
             "parent_code": "110300",
@@ -70,7 +82,7 @@
             "role_keys": []
         },
         {
-            "code": "110302",
+            "code": "110303",
             "name": "Other Receivables",
             "category": "asset",
             "parent_code": "110000",
