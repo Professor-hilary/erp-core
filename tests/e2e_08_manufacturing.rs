@@ -89,7 +89,7 @@ async fn uuid_by_sku(ctx: &TestContext, sku: &str) -> Result<String, String> {
 /// leaf requirements. Completes into `warehouse_serial` (typically WH-RM).
 async fn manufacture_into_warehouse(
     ctx: &TestContext,
-    product_uuid: &str,
+    product_uuid: impl std::fmt::Display,
     qty: &str,
     warehouse_serial: i64,
     label: &str,
@@ -105,7 +105,7 @@ async fn manufacture_into_warehouse(
             "/api/manufacturing/create/production-order",
             json!({
                 "order_number": order_no,
-                "product_item_uuid": product_uuid,
+                "product_item_uuid": product_uuid.to_string(),
                 "quantity_ordered": qty,
                 "start_date": "2026-01-08",
                 "expected_completion_date": "2026-01-14"
@@ -174,8 +174,8 @@ async fn manufacture_into_warehouse(
 /// Ensure CargoMule SAs exist in WH-RM before parent material issue.
 async fn ensure_cargo_mule_sas_stocked(
     ctx: &TestContext,
-    sa_ctrl: &str,
-    sa_prop: &str,
+    sa_ctrl: impl std::fmt::Display,
+    sa_prop: impl std::fmt::Display,
     warehouse_serial: i64,
     qty: &str,
 ) -> Result<(), String> {
