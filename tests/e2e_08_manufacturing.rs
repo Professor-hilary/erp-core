@@ -681,7 +681,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
 
     // =========================================================================
     // 8. Predetermined OH from routing (no free-form base_hours under standard)
-    //    ASSY DirectLaborHours: (15+30*10)/60 = 5.25h × 15000 OH rate = 78750
+    //    ASSY DirectLaborHours: (15+30)*10/60 = 7.5h × 15000 OH rate = 112500
     // =========================================================================
     let (s, body) = ctx
         .client
@@ -697,7 +697,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert!(ok(s), "apply overhead: {s} {body}");
     let oh_amt = dec(&body["data"]["amount"]);
     if oh_amt > 0.0 {
-        assert_approx(oh_amt, 78_750.0, 1.0, "applied overhead from routing hours");
+        assert_approx(oh_amt, 112_500.0, 1.0, "applied overhead from routing hours");
         println!("✓ applied overhead amount={oh_amt}");
     } else {
         println!("✓ applied overhead (predetermined)");
