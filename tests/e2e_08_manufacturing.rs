@@ -654,10 +654,10 @@ async fn manufacturing_flow() -> E2eResult<()> {
 
     // =========================================================================
     // 7. Apply direct labor — certify amount (unified std-hours formula)
-    //    hours = (setup+run) * (qty/base) / 60
-    //    WC-ASSY:  (15+30)*10/60 * 15000 = 112500
-    //    WC-FINISH:(10+20)*10/60 * 12000 = 60000
-    //    Total applied labour = 172500
+    //    hours = (setup + run * qty) / 60   (setup once per order, run per unit)
+    //    WC-ASSY:  (15+30*10)/60 * 15000 = 5.25h × 15000 = 78750
+    //    WC-FINISH:(10+20*10)/60 * 12000 = 3.50h × 12000 = 42000
+    //    Total applied labour = 120750
     // =========================================================================
     let (s, body) = ctx
         .client
@@ -673,7 +673,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert!(ok(s), "apply direct labor: {s} {body}");
     let labor_amt = dec(&body["data"]["amount"]);
     if labor_amt > 0.0 {
-        assert_approx(labor_amt, 172_500.0, 1.0, "applied direct labour");
+        assert_approx(labor_amt, 120_750.0, 1.0, "applied direct labour");
         println!("✓ direct labor applied amount={labor_amt}");
     } else {
         println!("✓ direct labor applied (amount not in response body)");
@@ -681,7 +681,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
 
     // =========================================================================
     // 8. Predetermined OH from routing (no free-form base_hours under standard)
-    //    ASSY DirectLaborHours: (15+30)*10/60 = 7.5h × 15000 = 112500
+    //    ASSY DirectLaborHours: (15+30*10)/60 = 5.25h × 15000 OH rate = 78750
     // =========================================================================
     let (s, body) = ctx
         .client
@@ -697,7 +697,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert!(ok(s), "apply overhead: {s} {body}");
     let oh_amt = dec(&body["data"]["amount"]);
     if oh_amt > 0.0 {
-        assert_approx(oh_amt, 112_500.0, 1.0, "applied overhead from routing hours");
+        assert_approx(oh_amt, 78_750.0, 1.0, "applied overhead from routing hours");
         println!("✓ applied overhead amount={oh_amt}");
     } else {
         println!("✓ applied overhead (predetermined)");
@@ -1431,7 +1431,7 @@ async fn manufacturing_labour_std_only_no_false_actual() -> E2eResult<()> {
 }
 
 /// Standard applied + actual timesheet on the SAME order — exact variance.
-/// Applied (routing qty 10, unified hours) = 172,500; actual = 9h × 15,000 = 135,000; variance = -37,500 U.
+/// Applied (routing qty 10) = 120,750; actual = 9h × 15,000 = 135,000; variance = +14,250 U.
 #[tokio::test]
 async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
     let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1588,7 +1588,7 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
     let cost_var = dec(sum["data"].get("labour_cost_variance").unwrap_or(&json!(0)));
     assert_approx(applied, 120_750.0, 1.0, "applied still 120750");
     assert_approx(actual, 135_000.0, 1.0, "actual 9h×15k");
-    assert_approx(cost_var, -37_500.0, 1.0, "labour variance actual-std");
+    assert_approx(cost_var, 14_250.0, 1.0, "labour variance actual-std (135k-120.75k)");
     println!("✓ std+actual applied={applied} actual={actual} variance={cost_var}");
 
     let (s, var) = ctx
@@ -2003,12 +2003,14 @@ async fn manufacturing_deep_bom_volume() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "issue deep materials: {s} {body}");
     let n_lines = body["data"].as_array().map(|a| a.len()).unwrap_or(0);
-    let min_leaves = fixtures::SCALE_MFG_MODULES * fixtures::SCALE_MFG_LEAVES_PER_MODULE;
+    // Non-phantom intermediates were stocked above, so issue posts top-level
+    // component lines (CMPs), not exploded leaf RMs.
+    let min_top = fixtures::SCALE_MFG_COMPONENTS;
     assert!(
-        n_lines >= min_leaves,
-        "expected ≥{min_leaves} exploded leaf issue lines, got {n_lines}"
+        n_lines >= min_top,
+        "expected ≥{min_top} top-level component issue lines (stocked non-phantom), got {n_lines}"
     );
-    println!("✓ deep BOM issue lines={n_lines} (4-level explode)");
+    println!("✓ deep BOM issue lines={n_lines} (stocked multi-level top components)");
 
     let (s, body) = ctx
         .client
