@@ -1,0 +1,2359 @@
+{
+  "meta": {
+    "name": "Chiefalry Phone factory seed",
+    "version": "1.0.0",
+    "currency": "USD",
+    "fiscal_period": {
+      "start": "2026-01-01",
+      "end": "2026-12-31"
+    },
+    "conventions": {
+      "templates": "Codes containing {storage} and/or {color} expand over variants. 'expand' lists the axes to expand.",
+      "bom_line": "[component, qty_per_parent, optional scrap_pct]",
+      "std_cost": "FOB USD per UoM. Landed cost (freight, duty) is added on receipt. 'rollup' = computed from BOM + routing.",
+      "assumptions": "All prices, yields, rates and headcounts are seed assumptions in a realistic range, not official figures."
+    },
+    "id": "chiefalry_phone"
+  },
+  "scale": {
+    "min": 0.08,
+    "max": 0.3,
+    "distribution": "log_uniform",
+    "seed_env": "E2E_SEED",
+    "log_seed_at_start": true,
+    "base": {
+      "annual_units": 1130000,
+      "headcount": 390
+    },
+    "rules": {
+      "units": "annual_units x SCALE",
+      "headcount": "max(40, round(390 x SCALE)), split by department share, never below department min",
+      "equipment_count": "max(min_count, ceil(count_at_scale_1 x SCALE))",
+      "plant_overhead": "monthly_at_scale_1 x SCALE^scale_exponent",
+      "capital": "fixed_assets_cost + working_capital_per_scale_usd x SCALE",
+      "api_calls": "independent of SCALE: only quantities scale"
+    }
+  },
+  "calendar": {
+    "shifts_per_day": 2,
+    "hours_per_shift": 8,
+    "working_days_per_month": 25,
+    "available_hours_per_machine_month": 400
+  },
+  "variants": {
+    "storage": {
+      "128": {
+        "label": "128GB",
+        "mix": 0.3,
+        "list_price_usd": 799
+      },
+      "256": {
+        "label": "256GB",
+        "mix": 0.45,
+        "list_price_usd": 899
+      },
+      "512": {
+        "label": "512GB",
+        "mix": 0.25,
+        "list_price_usd": 1099
+      }
+    },
+    "color": {
+      "BLK": {
+        "label": "Obsidian Black",
+        "mix": 0.35
+      },
+      "SLV": {
+        "label": "Glacier Silver",
+        "mix": 0.25
+      },
+      "BLU": {
+        "label": "Ocean Blue",
+        "mix": 0.22
+      },
+      "GLD": {
+        "label": "Sunset Gold",
+        "mix": 0.18
+      }
+    },
+    "finished_goods_pattern": "FG-PHN-{storage}-{color}",
+    "imei": {
+      "length": 15,
+      "tac_base": 35912000,
+      "tac_per_sku": true,
+      "serial_digits": 6,
+      "luhn_check_digit": true
+    }
+  },
+  "demand_plan": {
+    "annual_units_at_scale_1": 1130000,
+    "monthly_weights": [
+      0.02,
+      0.026,
+      0.0336,
+      0.058,
+      0.064,
+      0.0727,
+      0.082,
+      0.088,
+      0.0955,
+      0.125,
+      0.145,
+      0.1902
+    ],
+    "quarter_shares": [
+      0.0796,
+      0.1947,
+      0.2655,
+      0.4602
+    ],
+    "expected_asp_usd": 919.0,
+    "expected_gross_margin_pct": 38
+  },
+  "capital": {
+    "working_capital_per_scale_usd": 120000000,
+    "equity_pct": 0.6,
+    "debt_pct": 0.4,
+    "equity": {
+      "founder_pct": 0.7,
+      "investor_pct": 0.3,
+      "investor_premium_ratio": 0.2,
+      "par_value_usd": 1.0
+    },
+    "debt_facility": {
+      "lender": "Lakeshore Industrial Bank",
+      "rate_pct": 9.0,
+      "tenor_months": 60,
+      "drawdown_split": [
+        {
+          "month": 1,
+          "pct": 0.5
+        },
+        {
+          "month": 4,
+          "pct": 0.3
+        },
+        {
+          "month": 7,
+          "pct": 0.2
+        }
+      ],
+      "covenants": [
+        {
+          "type": "DSCR",
+          "min": 1.2
+        }
+      ]
+    }
+  },
+  "warehouses": [
+    {
+      "code": "WH-RM",
+      "name": "Raw materials"
+    },
+    {
+      "code": "WH-PKG",
+      "name": "Packaging materials"
+    },
+    {
+      "code": "WH-WIP",
+      "name": "Work in progress"
+    },
+    {
+      "code": "WH-FG",
+      "name": "Finished goods (IMEI tracked)"
+    },
+    {
+      "code": "WH-QUAR",
+      "name": "Quarantine and scrap staging"
+    }
+  ],
+  "departments": [
+    {
+      "code": "DEP-SMT",
+      "name": "SMT production",
+      "kind": "direct",
+      "headcount_at_scale_1": 40,
+      "min": 4,
+      "monthly_loaded_usd": 780
+    },
+    {
+      "code": "DEP-FA",
+      "name": "Final assembly",
+      "kind": "direct",
+      "headcount_at_scale_1": 150,
+      "min": 8,
+      "monthly_loaded_usd": 660
+    },
+    {
+      "code": "DEP-TEST",
+      "name": "Test and calibration",
+      "kind": "direct",
+      "headcount_at_scale_1": 45,
+      "min": 4,
+      "monthly_loaded_usd": 820
+    },
+    {
+      "code": "DEP-PKG",
+      "name": "Packaging and outbound logistics",
+      "kind": "direct",
+      "headcount_at_scale_1": 25,
+      "min": 3,
+      "monthly_loaded_usd": 640
+    },
+    {
+      "code": "DEP-QA",
+      "name": "Quality assurance",
+      "kind": "direct",
+      "headcount_at_scale_1": 25,
+      "min": 3,
+      "monthly_loaded_usd": 850
+    },
+    {
+      "code": "DEP-WH",
+      "name": "Warehouse and supply chain",
+      "kind": "indirect",
+      "headcount_at_scale_1": 35,
+      "min": 3,
+      "monthly_loaded_usd": 600
+    },
+    {
+      "code": "DEP-ENG",
+      "name": "Engineering (process, test, NPI)",
+      "kind": "indirect",
+      "headcount_at_scale_1": 28,
+      "min": 3,
+      "monthly_loaded_usd": 1900
+    },
+    {
+      "code": "DEP-MNT",
+      "name": "Maintenance",
+      "kind": "indirect",
+      "headcount_at_scale_1": 14,
+      "min": 2,
+      "monthly_loaded_usd": 800
+    },
+    {
+      "code": "DEP-ADM",
+      "name": "Finance, HR and admin",
+      "kind": "admin",
+      "headcount_at_scale_1": 18,
+      "min": 3,
+      "monthly_loaded_usd": 1300
+    },
+    {
+      "code": "DEP-SAL",
+      "name": "Sales and customer service",
+      "kind": "admin",
+      "headcount_at_scale_1": 10,
+      "min": 2,
+      "monthly_loaded_usd": 1500
+    }
+  ],
+  "payroll": {
+    "employer_payroll_tax_pct": 10.0,
+    "direct_department_coa": {
+      "wages": "520100",
+      "payroll_tax": "520300"
+    },
+    "pay_frequency": "monthly"
+  },
+  "work_centers": [
+    {
+      "code": "WC-SMT",
+      "name": "SMT line (print, place, reflow, AOI)",
+      "dept": "DEP-SMT",
+      "labour_rate_hr": 40,
+      "overhead_rate_hr": 200,
+      "first_pass_yield": 0.995
+    },
+    {
+      "code": "WC-ICT-FCT",
+      "name": "Board test (in-circuit + functional)",
+      "dept": "DEP-TEST",
+      "labour_rate_hr": 5,
+      "overhead_rate_hr": 55,
+      "first_pass_yield": 0.995
+    },
+    {
+      "code": "WC-DISPLAY-BOND",
+      "name": "Display bonding and lamination",
+      "dept": "DEP-FA",
+      "labour_rate_hr": 8,
+      "overhead_rate_hr": 112,
+      "first_pass_yield": 0.975
+    },
+    {
+      "code": "WC-CAM-ALIGN",
+      "name": "Camera active alignment",
+      "dept": "DEP-FA",
+      "labour_rate_hr": 10,
+      "overhead_rate_hr": 80,
+      "first_pass_yield": 0.96
+    },
+    {
+      "code": "WC-BATTERY-PACK",
+      "name": "Battery pack and protection",
+      "dept": "DEP-FA",
+      "labour_rate_hr": 6,
+      "overhead_rate_hr": 42,
+      "first_pass_yield": 0.998
+    },
+    {
+      "code": "WC-FINAL-ASSY",
+      "name": "Final assembly line",
+      "dept": "DEP-FA",
+      "labour_rate_hr": 77,
+      "overhead_rate_hr": 427,
+      "first_pass_yield": 0.995
+    },
+    {
+      "code": "WC-LEAK-TEST",
+      "name": "Seal and leak test",
+      "dept": "DEP-TEST",
+      "labour_rate_hr": 5,
+      "overhead_rate_hr": 55,
+      "first_pass_yield": 0.995
+    },
+    {
+      "code": "WC-FLASH-CAL",
+      "name": "Firmware flash and calibration",
+      "dept": "DEP-TEST",
+      "labour_rate_hr": 5,
+      "overhead_rate_hr": 34,
+      "first_pass_yield": 0.998
+    },
+    {
+      "code": "WC-RF-TEST",
+      "name": "RF and wireless test chamber",
+      "dept": "DEP-TEST",
+      "labour_rate_hr": 5,
+      "overhead_rate_hr": 91,
+      "first_pass_yield": 0.99
+    },
+    {
+      "code": "WC-BURN-IN",
+      "name": "Burn-in racks",
+      "dept": "DEP-TEST",
+      "labour_rate_hr": 3,
+      "overhead_rate_hr": 117,
+      "first_pass_yield": 0.995
+    },
+    {
+      "code": "WC-COSMETIC-QC",
+      "name": "Cosmetic QC",
+      "dept": "DEP-QA",
+      "labour_rate_hr": 11,
+      "overhead_rate_hr": 55,
+      "first_pass_yield": 0.99
+    },
+    {
+      "code": "WC-PACK-OUT",
+      "name": "Pack-out and carton",
+      "dept": "DEP-PKG",
+      "labour_rate_hr": 7,
+      "overhead_rate_hr": 45,
+      "first_pass_yield": 0.999
+    },
+    {
+      "code": "WC-REWORK",
+      "name": "Rework cell (allocated average)",
+      "dept": "DEP-FA",
+      "labour_rate_hr": 15,
+      "overhead_rate_hr": 65,
+      "first_pass_yield": 1.0
+    }
+  ],
+  "rework_policy": {
+    "recovery_rate": 0.73,
+    "scrap_valued_at": "accumulated standard cost at the failing operation",
+    "scrap_posts_to": "scrap / usage variance accounts",
+    "expected_first_pass_yield": 0.89,
+    "expected_net_yield": 0.97
+  },
+  "vendors": [
+    {
+      "code": "V-SEMI",
+      "name": "Pacific Silicon Trading Ltd",
+      "country": "HK",
+      "terms_days": 60
+    },
+    {
+      "code": "V-MEM",
+      "name": "Meridian Memory Corp",
+      "country": "KR",
+      "terms_days": 60
+    },
+    {
+      "code": "V-RF",
+      "name": "Northwind RF Components",
+      "country": "SG",
+      "terms_days": 45
+    },
+    {
+      "code": "V-PCB",
+      "name": "Jadeline PCB Industries",
+      "country": "TW",
+      "terms_days": 45
+    },
+    {
+      "code": "V-PASS",
+      "name": "Kestrel Passive Components",
+      "country": "JP",
+      "terms_days": 45
+    },
+    {
+      "code": "V-SENS",
+      "name": "Quanta Sensing Co",
+      "country": "TW",
+      "terms_days": 60
+    },
+    {
+      "code": "V-DISP",
+      "name": "Lumora Display Tech",
+      "country": "KR",
+      "terms_days": 60
+    },
+    {
+      "code": "V-OPT",
+      "name": "Aperture Lens Works",
+      "country": "JP",
+      "terms_days": 60
+    },
+    {
+      "code": "V-MECH",
+      "name": "Titanforge Precision",
+      "country": "CN",
+      "terms_days": 45
+    },
+    {
+      "code": "V-GLASS",
+      "name": "Vitra Glassworks",
+      "country": "CN",
+      "terms_days": 45
+    },
+    {
+      "code": "V-BATT",
+      "name": "Voltaic Cells Co",
+      "country": "CN",
+      "terms_days": 45
+    },
+    {
+      "code": "V-ACOU",
+      "name": "Sonic Micro Devices",
+      "country": "CN",
+      "terms_days": 45
+    },
+    {
+      "code": "V-CONN",
+      "name": "Interlock Connectors",
+      "country": "CN",
+      "terms_days": 45
+    },
+    {
+      "code": "V-MATL",
+      "name": "Bondwell Materials",
+      "country": "DE",
+      "terms_days": 30
+    },
+    {
+      "code": "V-PKG",
+      "name": "Boxline Packaging (local)",
+      "country": "LOCAL",
+      "terms_days": 30
+    }
+  ],
+  "landed_cost": {
+    "freight_insurance_pct_imported": 2.5,
+    "duty_pct_by_category": {
+      "RAW-ELEC": 0,
+      "RAW-DISPLAY": 0,
+      "RAW-OPTICS": 0,
+      "RAW-POWER": 0,
+      "RAW-CONSUM": 0,
+      "RAW-MECH": 5,
+      "PKG": 0
+    },
+    "clearing_fee_per_po_usd": 450,
+    "import_vat_pct": 18,
+    "import_vat_recoverable": true,
+    "note": "Duty rates are placeholders. Set them from the local tariff."
+  },
+  "items": [
+    {
+      "code": "RM-PCB-MAIN",
+      "name": "Main logic board PCB, 10-layer HDI",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 9.0,
+      "vendor": "V-PCB",
+      "lead_days": 35,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-SOC",
+      "name": "Application processor (SoC)",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 52.0,
+      "vendor": "V-SEMI",
+      "lead_days": 56,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-DRAM-8GB",
+      "name": "LPDDR5 DRAM 8GB",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 25.0,
+      "vendor": "V-MEM",
+      "lead_days": 42,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-NAND-{storage}",
+      "name": "NAND flash {storage}GB",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost_by": {
+        "128": 14.0,
+        "256": 24.0,
+        "512": 48.0
+      },
+      "vendor": "V-MEM",
+      "lead_days": 42,
+      "moq": 5000,
+      "tracking": "batch",
+      "expand": [
+        "storage"
+      ]
+    },
+    {
+      "code": "RM-PMIC",
+      "name": "Power management IC",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 9.0,
+      "vendor": "V-SEMI",
+      "lead_days": 42,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-MODEM-5G",
+      "name": "5G modem and RF transceiver",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 35.0,
+      "vendor": "V-SEMI",
+      "lead_days": 56,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-RF-FEM",
+      "name": "RF front-end module (PA, filters)",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 18.0,
+      "vendor": "V-RF",
+      "lead_days": 49,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-WIFI-BT",
+      "name": "Wi-Fi 7 and Bluetooth combo chip",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 8.0,
+      "vendor": "V-SEMI",
+      "lead_days": 42,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-NFC-UWB",
+      "name": "NFC and UWB controller",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 6.0,
+      "vendor": "V-SEMI",
+      "lead_days": 42,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-AUDIO-CODEC",
+      "name": "Audio codec and amplifier",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 4.0,
+      "vendor": "V-SEMI",
+      "lead_days": 35,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-IMU-BARO",
+      "name": "IMU, magnetometer and barometer",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 7.0,
+      "vendor": "V-SENS",
+      "lead_days": 35,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-XTAL-OSC",
+      "name": "Crystal and oscillator set",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 4.0,
+      "vendor": "V-RF",
+      "lead_days": 28,
+      "moq": 10000
+    },
+    {
+      "code": "RM-MLCC-0201",
+      "name": "MLCC capacitor 0201",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 0.0095,
+      "vendor": "V-PASS",
+      "lead_days": 28,
+      "moq": 1000000
+    },
+    {
+      "code": "RM-MLCC-0402",
+      "name": "MLCC capacitor 0402",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 0.011,
+      "vendor": "V-PASS",
+      "lead_days": 28,
+      "moq": 1000000
+    },
+    {
+      "code": "RM-RES-0201",
+      "name": "Resistor 0201",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 0.004,
+      "vendor": "V-PASS",
+      "lead_days": 21,
+      "moq": 1000000
+    },
+    {
+      "code": "RM-RES-0402",
+      "name": "Resistor 0402",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 0.005,
+      "vendor": "V-PASS",
+      "lead_days": 21,
+      "moq": 1000000
+    },
+    {
+      "code": "RM-IND-PWR",
+      "name": "Power inductor",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 0.035,
+      "vendor": "V-PASS",
+      "lead_days": 28,
+      "moq": 500000
+    },
+    {
+      "code": "RM-FERRITE",
+      "name": "Ferrite bead",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 0.02,
+      "vendor": "V-PASS",
+      "lead_days": 28,
+      "moq": 500000
+    },
+    {
+      "code": "RM-POLY-CAP",
+      "name": "Polymer and tantalum capacitor",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 0.075,
+      "vendor": "V-PASS",
+      "lead_days": 35,
+      "moq": 200000
+    },
+    {
+      "code": "RM-ESD-TVS",
+      "name": "ESD protection diode",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 0.033,
+      "vendor": "V-PASS",
+      "lead_days": 28,
+      "moq": 500000
+    },
+    {
+      "code": "RM-BTB-CONN",
+      "name": "Board-to-board connector",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 0.6,
+      "vendor": "V-CONN",
+      "lead_days": 35,
+      "moq": 100000
+    },
+    {
+      "code": "RM-FPC-CONN",
+      "name": "FPC connector",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 0.24,
+      "vendor": "V-CONN",
+      "lead_days": 35,
+      "moq": 100000
+    },
+    {
+      "code": "RM-SHIELD-CAN",
+      "name": "EMI shield can",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "EA",
+      "std_cost": 0.375,
+      "vendor": "V-CONN",
+      "lead_days": 28,
+      "moq": 100000
+    },
+    {
+      "code": "RM-SOLDER-PASTE",
+      "name": "Solder paste SAC305",
+      "type": "RM",
+      "cat": "RAW-CONSUM",
+      "uom": "G",
+      "std_cost": 0.125,
+      "vendor": "V-MATL",
+      "lead_days": 21,
+      "moq": 20000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-UNDERFILL",
+      "name": "Underfill epoxy",
+      "type": "RM",
+      "cat": "RAW-CONSUM",
+      "uom": "G",
+      "std_cost": 0.5,
+      "vendor": "V-MATL",
+      "lead_days": 21,
+      "moq": 10000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-OLED-PANEL",
+      "name": "OLED panel 6.3in LTPO",
+      "type": "RM",
+      "cat": "RAW-DISPLAY",
+      "uom": "EA",
+      "std_cost": 62.0,
+      "vendor": "V-DISP",
+      "lead_days": 56,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-DDIC-TOUCH",
+      "name": "Display driver and touch IC",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 6.0,
+      "vendor": "V-SEMI",
+      "lead_days": 42,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-COVER-GLASS-FRONT",
+      "name": "Front cover glass, ceramic-shield class",
+      "type": "RM",
+      "cat": "RAW-DISPLAY",
+      "uom": "EA",
+      "std_cost": 12.0,
+      "vendor": "V-DISP",
+      "lead_days": 42,
+      "moq": 5000
+    },
+    {
+      "code": "RM-OCA-FILM",
+      "name": "Optically clear adhesive film",
+      "type": "RM",
+      "cat": "RAW-DISPLAY",
+      "uom": "EA",
+      "std_cost": 3.0,
+      "vendor": "V-DISP",
+      "lead_days": 28,
+      "moq": 10000
+    },
+    {
+      "code": "RM-FPC-DISPLAY",
+      "name": "Display flex cable",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 2.0,
+      "vendor": "V-PCB",
+      "lead_days": 28,
+      "moq": 10000
+    },
+    {
+      "code": "RM-CMOS-MAIN",
+      "name": "CMOS image sensor, main 48MP",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 24.0,
+      "vendor": "V-SENS",
+      "lead_days": 56,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-CMOS-UW",
+      "name": "CMOS image sensor, ultrawide 12MP",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 9.0,
+      "vendor": "V-SENS",
+      "lead_days": 49,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-CMOS-TELE",
+      "name": "CMOS image sensor, telephoto 12MP",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 10.0,
+      "vendor": "V-SENS",
+      "lead_days": 49,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-LENS-MAIN",
+      "name": "Lens set, main (7P)",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 7.0,
+      "vendor": "V-OPT",
+      "lead_days": 42,
+      "moq": 5000
+    },
+    {
+      "code": "RM-LENS-UW",
+      "name": "Lens set, ultrawide (6P)",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 4.0,
+      "vendor": "V-OPT",
+      "lead_days": 42,
+      "moq": 5000
+    },
+    {
+      "code": "RM-LENS-TELE",
+      "name": "Lens set, telephoto prism",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 6.0,
+      "vendor": "V-OPT",
+      "lead_days": 42,
+      "moq": 5000
+    },
+    {
+      "code": "RM-VCM-OIS",
+      "name": "VCM and OIS actuator set",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 6.0,
+      "vendor": "V-OPT",
+      "lead_days": 42,
+      "moq": 5000
+    },
+    {
+      "code": "RM-CAM-FPC-HOUSING",
+      "name": "Camera flex and housing set",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 5.0,
+      "vendor": "V-PCB",
+      "lead_days": 35,
+      "moq": 5000
+    },
+    {
+      "code": "RM-LED-FLASH-LIDAR",
+      "name": "LED flash and LiDAR scanner",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 4.0,
+      "vendor": "V-SENS",
+      "lead_days": 42,
+      "moq": 5000
+    },
+    {
+      "code": "RM-CMOS-FRONT",
+      "name": "CMOS image sensor, front 12MP",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 8.0,
+      "vendor": "V-SENS",
+      "lead_days": 49,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-LENS-FRONT",
+      "name": "Lens set, front",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 3.0,
+      "vendor": "V-OPT",
+      "lead_days": 42,
+      "moq": 5000
+    },
+    {
+      "code": "RM-IR-PROJECTOR",
+      "name": "IR dot projector (VCSEL)",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 9.0,
+      "vendor": "V-OPT",
+      "lead_days": 56,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-IR-CAMERA",
+      "name": "IR camera module",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 5.0,
+      "vendor": "V-SENS",
+      "lead_days": 49,
+      "moq": 5000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-FLOOD-PROX",
+      "name": "Flood illuminator and proximity sensor",
+      "type": "RM",
+      "cat": "RAW-OPTICS",
+      "uom": "EA",
+      "std_cost": 3.0,
+      "vendor": "V-SENS",
+      "lead_days": 35,
+      "moq": 5000
+    },
+    {
+      "code": "RM-LIION-CELL",
+      "name": "Li-ion pouch cell 4500mAh",
+      "type": "RM",
+      "cat": "RAW-POWER",
+      "uom": "EA",
+      "std_cost": 6.0,
+      "vendor": "V-BATT",
+      "lead_days": 35,
+      "moq": 10000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-BMS-PCM",
+      "name": "Battery protection circuit",
+      "type": "RM",
+      "cat": "RAW-POWER",
+      "uom": "EA",
+      "std_cost": 1.5,
+      "vendor": "V-SEMI",
+      "lead_days": 35,
+      "moq": 10000,
+      "tracking": "batch"
+    },
+    {
+      "code": "RM-BATT-LABEL",
+      "name": "Battery label and tape set",
+      "type": "RM",
+      "cat": "RAW-CONSUM",
+      "uom": "EA",
+      "std_cost": 0.5,
+      "vendor": "V-BATT",
+      "lead_days": 21,
+      "moq": 20000
+    },
+    {
+      "code": "RM-FRAME-{color}",
+      "name": "Machined metal frame, {color}",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "EA",
+      "std_cost": 38.0,
+      "vendor": "V-MECH",
+      "lead_days": 45,
+      "moq": 5000,
+      "expand": [
+        "color"
+      ]
+    },
+    {
+      "code": "RM-BACKGLASS-{color}",
+      "name": "Back glass, {color}",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "EA",
+      "std_cost": 14.0,
+      "vendor": "V-GLASS",
+      "lead_days": 42,
+      "moq": 5000,
+      "expand": [
+        "color"
+      ]
+    },
+    {
+      "code": "RM-CAM-COVER",
+      "name": "Camera lens cover (sapphire)",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "EA",
+      "std_cost": 4.0,
+      "vendor": "V-GLASS",
+      "lead_days": 42,
+      "moq": 5000
+    },
+    {
+      "code": "RM-BUTTON-KIT",
+      "name": "Power, volume and action button kit",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "EA",
+      "std_cost": 5.0,
+      "vendor": "V-MECH",
+      "lead_days": 35,
+      "moq": 10000
+    },
+    {
+      "code": "RM-SIM-TRAY",
+      "name": "SIM tray",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "EA",
+      "std_cost": 2.0,
+      "vendor": "V-MECH",
+      "lead_days": 28,
+      "moq": 10000
+    },
+    {
+      "code": "RM-WIRELESS-COIL",
+      "name": "Wireless charging coil and magnet array",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 5.0,
+      "vendor": "V-CONN",
+      "lead_days": 35,
+      "moq": 10000
+    },
+    {
+      "code": "RM-ANTENNA-KIT",
+      "name": "Antenna set (LDS and flex)",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 2.0,
+      "vendor": "V-CONN",
+      "lead_days": 35,
+      "moq": 10000
+    },
+    {
+      "code": "RM-SPEAKER",
+      "name": "Loudspeaker module",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 4.0,
+      "vendor": "V-ACOU",
+      "lead_days": 35,
+      "moq": 10000
+    },
+    {
+      "code": "RM-RECEIVER",
+      "name": "Earpiece receiver",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 2.0,
+      "vendor": "V-ACOU",
+      "lead_days": 35,
+      "moq": 10000
+    },
+    {
+      "code": "RM-MIC-MEMS",
+      "name": "MEMS microphone",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 1.0,
+      "vendor": "V-ACOU",
+      "lead_days": 35,
+      "moq": 30000
+    },
+    {
+      "code": "RM-TAPTIC",
+      "name": "Linear haptic engine",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 4.0,
+      "vendor": "V-ACOU",
+      "lead_days": 35,
+      "moq": 10000
+    },
+    {
+      "code": "RM-MESH-GASKET",
+      "name": "Acoustic mesh and gasket set",
+      "type": "RM",
+      "cat": "RAW-CONSUM",
+      "uom": "EA",
+      "std_cost": 1.0,
+      "vendor": "V-ACOU",
+      "lead_days": 21,
+      "moq": 20000
+    },
+    {
+      "code": "RM-GRAPHITE-THERMAL",
+      "name": "Graphite and vapor-chamber thermal set",
+      "type": "RM",
+      "cat": "RAW-CONSUM",
+      "uom": "EA",
+      "std_cost": 4.0,
+      "vendor": "V-MATL",
+      "lead_days": 28,
+      "moq": 10000
+    },
+    {
+      "code": "RM-WATERPROOF-GASKET",
+      "name": "Waterproof adhesive gasket set",
+      "type": "RM",
+      "cat": "RAW-CONSUM",
+      "uom": "EA",
+      "std_cost": 3.0,
+      "vendor": "V-MATL",
+      "lead_days": 28,
+      "moq": 10000
+    },
+    {
+      "code": "RM-SCREW-KIT",
+      "name": "Screw kit (about 40 pcs)",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "EA",
+      "std_cost": 3.0,
+      "vendor": "V-MECH",
+      "lead_days": 21,
+      "moq": 20000
+    },
+    {
+      "code": "RM-FOAM-TAPE",
+      "name": "Foam and EMI tape set",
+      "type": "RM",
+      "cat": "RAW-CONSUM",
+      "uom": "EA",
+      "std_cost": 2.0,
+      "vendor": "V-MATL",
+      "lead_days": 21,
+      "moq": 20000
+    },
+    {
+      "code": "RM-USBC-PORT",
+      "name": "USB-C port assembly",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "EA",
+      "std_cost": 3.0,
+      "vendor": "V-CONN",
+      "lead_days": 35,
+      "moq": 10000
+    },
+    {
+      "code": "PK-BOX-{color}",
+      "name": "Retail box, {color}",
+      "type": "PKG",
+      "cat": "PKG",
+      "uom": "EA",
+      "std_cost": 3.6,
+      "vendor": "V-PKG",
+      "lead_days": 14,
+      "moq": 20000,
+      "expand": [
+        "color"
+      ],
+      "group": "PKG-KIT"
+    },
+    {
+      "code": "PK-TRAY",
+      "name": "Inner molded tray",
+      "type": "PKG",
+      "cat": "PKG",
+      "uom": "EA",
+      "std_cost": 1.2,
+      "vendor": "V-PKG",
+      "lead_days": 14,
+      "moq": 20000,
+      "group": "PKG-KIT"
+    },
+    {
+      "code": "PK-CABLE",
+      "name": "USB-C charging cable",
+      "type": "PKG",
+      "cat": "PKG",
+      "uom": "EA",
+      "std_cost": 3.0,
+      "vendor": "V-PKG",
+      "lead_days": 21,
+      "moq": 20000,
+      "group": "PKG-KIT"
+    },
+    {
+      "code": "PK-SIM-EJECTOR",
+      "name": "SIM ejector tool",
+      "type": "PKG",
+      "cat": "PKG",
+      "uom": "EA",
+      "std_cost": 0.2,
+      "vendor": "V-PKG",
+      "lead_days": 14,
+      "moq": 50000,
+      "group": "PKG-KIT"
+    },
+    {
+      "code": "PK-DOCS",
+      "name": "Quick-start guide and legal booklet",
+      "type": "PKG",
+      "cat": "PKG",
+      "uom": "EA",
+      "std_cost": 0.7,
+      "vendor": "V-PKG",
+      "lead_days": 14,
+      "moq": 50000,
+      "group": "PKG-KIT"
+    },
+    {
+      "code": "PK-FILM",
+      "name": "Display protective film",
+      "type": "PKG",
+      "cat": "PKG",
+      "uom": "EA",
+      "std_cost": 0.5,
+      "vendor": "V-PKG",
+      "lead_days": 14,
+      "moq": 50000,
+      "group": "PKG-KIT"
+    },
+    {
+      "code": "PK-STICKERS",
+      "name": "Brand sticker set",
+      "type": "PKG",
+      "cat": "PKG",
+      "uom": "EA",
+      "std_cost": 0.3,
+      "vendor": "V-PKG",
+      "lead_days": 14,
+      "moq": 50000,
+      "group": "PKG-KIT"
+    },
+    {
+      "code": "PK-BOX-LABEL",
+      "name": "Box label with IMEI barcode",
+      "type": "PKG",
+      "cat": "PKG",
+      "uom": "EA",
+      "std_cost": 0.25,
+      "vendor": "V-PKG",
+      "lead_days": 7,
+      "moq": 50000,
+      "group": "PKG-KIT"
+    },
+    {
+      "code": "PK-SHRINK",
+      "name": "Shrink wrap",
+      "type": "PKG",
+      "cat": "PKG",
+      "uom": "EA",
+      "std_cost": 0.3,
+      "vendor": "V-PKG",
+      "lead_days": 14,
+      "moq": 50000,
+      "group": "PKG-KIT"
+    },
+    {
+      "code": "PK-CARTON",
+      "name": "Master carton (10 phones)",
+      "type": "PKG",
+      "cat": "PKG",
+      "uom": "EA",
+      "std_cost": 9.5,
+      "vendor": "V-PKG",
+      "lead_days": 14,
+      "moq": 5000,
+      "group": "PKG-KIT"
+    },
+    {
+      "code": "SA-MAINBOARD-{storage}",
+      "name": "Mainboard assembly {storage}GB",
+      "type": "SA",
+      "cat": "SA",
+      "uom": "EA",
+      "std_cost": "rollup",
+      "tracking": "serial",
+      "expand": [
+        "storage"
+      ]
+    },
+    {
+      "code": "SA-DISPLAY",
+      "name": "Display module",
+      "type": "SA",
+      "cat": "SA",
+      "uom": "EA",
+      "std_cost": "rollup"
+    },
+    {
+      "code": "SA-CAM-REAR",
+      "name": "Rear triple-camera module",
+      "type": "SA",
+      "cat": "SA",
+      "uom": "EA",
+      "std_cost": "rollup"
+    },
+    {
+      "code": "SA-CAM-FRONT",
+      "name": "Front camera and face-ID module",
+      "type": "SA",
+      "cat": "SA",
+      "uom": "EA",
+      "std_cost": "rollup"
+    },
+    {
+      "code": "SA-BATTERY",
+      "name": "Battery pack",
+      "type": "SA",
+      "cat": "SA",
+      "uom": "EA",
+      "std_cost": "rollup",
+      "tracking": "batch"
+    },
+    {
+      "code": "SA-ENCLOSURE-{color}",
+      "name": "Enclosure kit, {color}",
+      "type": "SA",
+      "cat": "SA",
+      "uom": "EA",
+      "std_cost": "rollup",
+      "expand": [
+        "color"
+      ]
+    },
+    {
+      "code": "SA-AUDIO-HAPTIC",
+      "name": "Audio and haptics kit",
+      "type": "SA",
+      "cat": "SA",
+      "uom": "EA",
+      "std_cost": "rollup"
+    },
+    {
+      "code": "SA-PHONE-UNIT-{storage}-{color}",
+      "name": "Tested phone unit {storage}GB {color}",
+      "type": "SA",
+      "cat": "SA",
+      "uom": "EA",
+      "std_cost": "rollup",
+      "tracking": "serial",
+      "expand": [
+        "storage",
+        "color"
+      ]
+    },
+    {
+      "code": "FG-PHN-{storage}-{color}",
+      "name": "Chiefalry Phone {storage}GB {color}, boxed",
+      "type": "FG",
+      "cat": "FG",
+      "uom": "EA",
+      "std_cost": "rollup",
+      "tracking": "serial",
+      "expand": [
+        "storage",
+        "color"
+      ]
+    }
+  ],
+  "boms": [
+    {
+      "output": "SA-MAINBOARD-{storage}",
+      "expand": [
+        "storage"
+      ],
+      "qty": 1,
+      "lines": [
+        [
+          "RM-PCB-MAIN",
+          1
+        ],
+        [
+          "RM-SOC",
+          1
+        ],
+        [
+          "RM-DRAM-8GB",
+          1
+        ],
+        [
+          "RM-NAND-{storage}",
+          1
+        ],
+        [
+          "RM-PMIC",
+          1
+        ],
+        [
+          "RM-MODEM-5G",
+          1
+        ],
+        [
+          "RM-RF-FEM",
+          1
+        ],
+        [
+          "RM-WIFI-BT",
+          1
+        ],
+        [
+          "RM-NFC-UWB",
+          1
+        ],
+        [
+          "RM-AUDIO-CODEC",
+          1
+        ],
+        [
+          "RM-IMU-BARO",
+          1
+        ],
+        [
+          "RM-XTAL-OSC",
+          1
+        ],
+        [
+          "RM-MLCC-0201",
+          420,
+          1.5
+        ],
+        [
+          "RM-MLCC-0402",
+          300,
+          1.5
+        ],
+        [
+          "RM-RES-0201",
+          180,
+          1.5
+        ],
+        [
+          "RM-RES-0402",
+          120,
+          1.5
+        ],
+        [
+          "RM-IND-PWR",
+          60,
+          1.0
+        ],
+        [
+          "RM-FERRITE",
+          40,
+          1.0
+        ],
+        [
+          "RM-POLY-CAP",
+          20,
+          1.0
+        ],
+        [
+          "RM-ESD-TVS",
+          30,
+          1.0
+        ],
+        [
+          "RM-BTB-CONN",
+          6
+        ],
+        [
+          "RM-FPC-CONN",
+          10
+        ],
+        [
+          "RM-SHIELD-CAN",
+          8
+        ],
+        [
+          "RM-SOLDER-PASTE",
+          8,
+          5.0
+        ],
+        [
+          "RM-UNDERFILL",
+          2,
+          3.0
+        ]
+      ]
+    },
+    {
+      "output": "SA-DISPLAY",
+      "qty": 1,
+      "lines": [
+        [
+          "RM-OLED-PANEL",
+          1
+        ],
+        [
+          "RM-DDIC-TOUCH",
+          1
+        ],
+        [
+          "RM-COVER-GLASS-FRONT",
+          1
+        ],
+        [
+          "RM-OCA-FILM",
+          1
+        ],
+        [
+          "RM-FPC-DISPLAY",
+          1
+        ]
+      ]
+    },
+    {
+      "output": "SA-CAM-REAR",
+      "qty": 1,
+      "lines": [
+        [
+          "RM-CMOS-MAIN",
+          1
+        ],
+        [
+          "RM-CMOS-UW",
+          1
+        ],
+        [
+          "RM-CMOS-TELE",
+          1
+        ],
+        [
+          "RM-LENS-MAIN",
+          1
+        ],
+        [
+          "RM-LENS-UW",
+          1
+        ],
+        [
+          "RM-LENS-TELE",
+          1
+        ],
+        [
+          "RM-VCM-OIS",
+          1
+        ],
+        [
+          "RM-CAM-FPC-HOUSING",
+          1
+        ],
+        [
+          "RM-LED-FLASH-LIDAR",
+          1
+        ]
+      ]
+    },
+    {
+      "output": "SA-CAM-FRONT",
+      "qty": 1,
+      "lines": [
+        [
+          "RM-CMOS-FRONT",
+          1
+        ],
+        [
+          "RM-LENS-FRONT",
+          1
+        ],
+        [
+          "RM-IR-PROJECTOR",
+          1
+        ],
+        [
+          "RM-IR-CAMERA",
+          1
+        ],
+        [
+          "RM-FLOOD-PROX",
+          1
+        ]
+      ]
+    },
+    {
+      "output": "SA-BATTERY",
+      "qty": 1,
+      "lines": [
+        [
+          "RM-LIION-CELL",
+          1
+        ],
+        [
+          "RM-BMS-PCM",
+          1
+        ],
+        [
+          "RM-BATT-LABEL",
+          1
+        ]
+      ]
+    },
+    {
+      "output": "SA-ENCLOSURE-{color}",
+      "expand": [
+        "color"
+      ],
+      "qty": 1,
+      "lines": [
+        [
+          "RM-FRAME-{color}",
+          1
+        ],
+        [
+          "RM-BACKGLASS-{color}",
+          1
+        ],
+        [
+          "RM-CAM-COVER",
+          1
+        ],
+        [
+          "RM-BUTTON-KIT",
+          1
+        ],
+        [
+          "RM-SIM-TRAY",
+          1
+        ],
+        [
+          "RM-WIRELESS-COIL",
+          1
+        ],
+        [
+          "RM-ANTENNA-KIT",
+          1
+        ]
+      ]
+    },
+    {
+      "output": "SA-AUDIO-HAPTIC",
+      "qty": 1,
+      "lines": [
+        [
+          "RM-SPEAKER",
+          1
+        ],
+        [
+          "RM-RECEIVER",
+          1
+        ],
+        [
+          "RM-MIC-MEMS",
+          3
+        ],
+        [
+          "RM-TAPTIC",
+          1
+        ],
+        [
+          "RM-MESH-GASKET",
+          1
+        ]
+      ]
+    },
+    {
+      "output": "SA-PHONE-UNIT-{storage}-{color}",
+      "expand": [
+        "storage",
+        "color"
+      ],
+      "qty": 1,
+      "lines": [
+        [
+          "SA-MAINBOARD-{storage}",
+          1
+        ],
+        [
+          "SA-DISPLAY",
+          1
+        ],
+        [
+          "SA-CAM-REAR",
+          1
+        ],
+        [
+          "SA-CAM-FRONT",
+          1
+        ],
+        [
+          "SA-BATTERY",
+          1
+        ],
+        [
+          "SA-ENCLOSURE-{color}",
+          1
+        ],
+        [
+          "SA-AUDIO-HAPTIC",
+          1
+        ],
+        [
+          "RM-GRAPHITE-THERMAL",
+          1
+        ],
+        [
+          "RM-WATERPROOF-GASKET",
+          1
+        ],
+        [
+          "RM-SCREW-KIT",
+          1
+        ],
+        [
+          "RM-FOAM-TAPE",
+          1
+        ],
+        [
+          "RM-USBC-PORT",
+          1
+        ]
+      ]
+    },
+    {
+      "output": "FG-PHN-{storage}-{color}",
+      "expand": [
+        "storage",
+        "color"
+      ],
+      "qty": 1,
+      "lines": [
+        [
+          "SA-PHONE-UNIT-{storage}-{color}",
+          1
+        ],
+        [
+          "PK-BOX-{color}",
+          1
+        ],
+        [
+          "PK-TRAY",
+          1
+        ],
+        [
+          "PK-CABLE",
+          1
+        ],
+        [
+          "PK-SIM-EJECTOR",
+          1
+        ],
+        [
+          "PK-DOCS",
+          1
+        ],
+        [
+          "PK-FILM",
+          1
+        ],
+        [
+          "PK-STICKERS",
+          1
+        ],
+        [
+          "PK-BOX-LABEL",
+          1
+        ],
+        [
+          "PK-SHRINK",
+          1
+        ],
+        [
+          "PK-CARTON",
+          0.1
+        ]
+      ]
+    }
+  ],
+  "routings": [
+    {
+      "item": "SA-MAINBOARD-{storage}",
+      "expand": [
+        "storage"
+      ],
+      "ops": [
+        {
+          "seq": 10,
+          "wc": "WC-SMT",
+          "min_per_unit": 0.5
+        },
+        {
+          "seq": 20,
+          "wc": "WC-ICT-FCT",
+          "min_per_unit": 1.0
+        }
+      ]
+    },
+    {
+      "item": "SA-DISPLAY",
+      "ops": [
+        {
+          "seq": 10,
+          "wc": "WC-DISPLAY-BOND",
+          "min_per_unit": 0.8
+        }
+      ]
+    },
+    {
+      "item": "SA-CAM-REAR",
+      "ops": [
+        {
+          "seq": 10,
+          "wc": "WC-CAM-ALIGN",
+          "min_per_unit": 0.6,
+          "yield": 0.965
+        }
+      ]
+    },
+    {
+      "item": "SA-CAM-FRONT",
+      "ops": [
+        {
+          "seq": 10,
+          "wc": "WC-CAM-ALIGN",
+          "min_per_unit": 0.2,
+          "yield": 0.995
+        }
+      ]
+    },
+    {
+      "item": "SA-BATTERY",
+      "ops": [
+        {
+          "seq": 10,
+          "wc": "WC-BATTERY-PACK",
+          "min_per_unit": 0.5
+        }
+      ]
+    },
+    {
+      "item": "SA-PHONE-UNIT-{storage}-{color}",
+      "expand": [
+        "storage",
+        "color"
+      ],
+      "ops": [
+        {
+          "seq": 10,
+          "wc": "WC-FINAL-ASSY",
+          "min_per_unit": 0.5
+        },
+        {
+          "seq": 20,
+          "wc": "WC-LEAK-TEST",
+          "min_per_unit": 0.5
+        },
+        {
+          "seq": 30,
+          "wc": "WC-FLASH-CAL",
+          "min_per_unit": 2.0
+        },
+        {
+          "seq": 40,
+          "wc": "WC-RF-TEST",
+          "min_per_unit": 1.0
+        },
+        {
+          "seq": 50,
+          "wc": "WC-BURN-IN",
+          "min_per_unit": 0.5
+        },
+        {
+          "seq": 60,
+          "wc": "WC-REWORK",
+          "min_per_unit": 0.6,
+          "allocated_average": true
+        }
+      ]
+    },
+    {
+      "item": "FG-PHN-{storage}-{color}",
+      "expand": [
+        "storage",
+        "color"
+      ],
+      "ops": [
+        {
+          "seq": 10,
+          "wc": "WC-COSMETIC-QC",
+          "min_per_unit": 1.0
+        },
+        {
+          "seq": 20,
+          "wc": "WC-PACK-OUT",
+          "min_per_unit": 1.5
+        }
+      ]
+    },
+    {
+      "note": "SA-ENCLOSURE-{color} and SA-AUDIO-HAPTIC are kit-only (no routing)."
+    }
+  ],
+  "fixed_assets": [
+    {
+      "code": "FA-SMT-LINE",
+      "class": "Machinery",
+      "name": "SMT line",
+      "count_at_scale_1": 5,
+      "min_count": 1,
+      "cost_each_usd": 2400000,
+      "life_years": 7,
+      "wc": "WC-SMT"
+    },
+    {
+      "code": "FA-ICT-FCT",
+      "class": "Machinery",
+      "name": "ICT/FCT test fixture line",
+      "count_at_scale_1": 10,
+      "min_count": 1,
+      "cost_each_usd": 300000,
+      "life_years": 6,
+      "wc": "WC-ICT-FCT"
+    },
+    {
+      "code": "FA-DISP-BOND",
+      "class": "Machinery",
+      "name": "Display bonding machine",
+      "count_at_scale_1": 10,
+      "min_count": 1,
+      "cost_each_usd": 350000,
+      "life_years": 6,
+      "wc": "WC-DISPLAY-BOND"
+    },
+    {
+      "code": "FA-CAM-ALIGN",
+      "class": "Machinery",
+      "name": "Camera alignment station",
+      "count_at_scale_1": 12,
+      "min_count": 1,
+      "cost_each_usd": 180000,
+      "life_years": 6,
+      "wc": "WC-CAM-ALIGN"
+    },
+    {
+      "code": "FA-BATT-PACK",
+      "class": "Machinery",
+      "name": "Battery pack station",
+      "count_at_scale_1": 8,
+      "min_count": 1,
+      "cost_each_usd": 100000,
+      "life_years": 6,
+      "wc": "WC-BATTERY-PACK"
+    },
+    {
+      "code": "FA-FINAL-LINE",
+      "class": "Machinery",
+      "name": "Final assembly line",
+      "count_at_scale_1": 5,
+      "min_count": 1,
+      "cost_each_usd": 640000,
+      "life_years": 8,
+      "wc": "WC-FINAL-ASSY"
+    },
+    {
+      "code": "FA-LEAK-TEST",
+      "class": "Machinery",
+      "name": "Leak test station",
+      "count_at_scale_1": 6,
+      "min_count": 1,
+      "cost_each_usd": 100000,
+      "life_years": 6,
+      "wc": "WC-LEAK-TEST"
+    },
+    {
+      "code": "FA-FLASH-RACK",
+      "class": "Machinery",
+      "name": "Flash and calibration rack",
+      "count_at_scale_1": 20,
+      "min_count": 1,
+      "cost_each_usd": 75000,
+      "life_years": 5,
+      "wc": "WC-FLASH-CAL"
+    },
+    {
+      "code": "FA-RF-CHAMBER",
+      "class": "Machinery",
+      "name": "RF test chamber",
+      "count_at_scale_1": 10,
+      "min_count": 1,
+      "cost_each_usd": 500000,
+      "life_years": 6,
+      "wc": "WC-RF-TEST"
+    },
+    {
+      "code": "FA-BURN-RACK",
+      "class": "Machinery",
+      "name": "Burn-in rack",
+      "count_at_scale_1": 10,
+      "min_count": 1,
+      "cost_each_usd": 250000,
+      "life_years": 6,
+      "wc": "WC-BURN-IN"
+    },
+    {
+      "code": "FA-QC-STATION",
+      "class": "Machinery",
+      "name": "Cosmetic QC station",
+      "count_at_scale_1": 12,
+      "min_count": 1,
+      "cost_each_usd": 20000,
+      "life_years": 5,
+      "wc": "WC-COSMETIC-QC"
+    },
+    {
+      "code": "FA-PACK-CELL",
+      "class": "Machinery",
+      "name": "Pack-out cell",
+      "count_at_scale_1": 14,
+      "min_count": 1,
+      "cost_each_usd": 85000,
+      "life_years": 8,
+      "wc": "WC-PACK-OUT"
+    },
+    {
+      "code": "FA-FORKLIFT",
+      "class": "Vehicles",
+      "name": "Forklift",
+      "count_at_scale_1": 6,
+      "min_count": 1,
+      "cost_each_usd": 100000,
+      "life_years": 5
+    },
+    {
+      "code": "FA-MES-IT",
+      "class": "IT equipment",
+      "name": "MES and IT infrastructure",
+      "count_at_scale_1": 1,
+      "min_count": 1,
+      "cost_each_usd": 1500000,
+      "life_years": 4,
+      "sizing": "cost",
+      "min_cost_factor": 0.3
+    }
+  ],
+  "depreciation": {
+    "method": "straight_line",
+    "salvage_pct": 5,
+    "run": "monthly"
+  },
+  "plant_overheads": [
+    {
+      "name": "Factory rent",
+      "coa": "540100",
+      "monthly_at_scale_1": 180000,
+      "scale_exponent": 0.5
+    },
+    {
+      "name": "Factory utilities",
+      "coa": "540200",
+      "monthly_at_scale_1": 50000,
+      "scale_exponent": 0.8
+    },
+    {
+      "name": "Electricity - factory",
+      "coa": "540700",
+      "monthly_at_scale_1": 260000,
+      "scale_exponent": 1.0
+    },
+    {
+      "name": "Maintenance and repairs",
+      "coa": "540600",
+      "monthly_at_scale_1": 130000,
+      "scale_exponent": 0.7
+    },
+    {
+      "name": "Consumables and spares (nozzles, stencils, fixtures)",
+      "coa": null,
+      "monthly_at_scale_1": 150000,
+      "scale_exponent": 1.0
+    },
+    {
+      "name": "Factory insurance",
+      "coa": null,
+      "monthly_at_scale_1": 40000,
+      "scale_exponent": 0.6
+    },
+    {
+      "name": "Calibration and quality services",
+      "coa": null,
+      "monthly_at_scale_1": 30000,
+      "scale_exponent": 0.7
+    }
+  ],
+  "admin_overheads": [
+    {
+      "name": "Office rent",
+      "coa": "620200",
+      "monthly_at_scale_1": 25000,
+      "scale_exponent": 0.4
+    },
+    {
+      "name": "Office supplies",
+      "coa": "620400",
+      "monthly_at_scale_1": 8000,
+      "scale_exponent": 0.5
+    },
+    {
+      "name": "Telephone and internet",
+      "coa": "620500",
+      "monthly_at_scale_1": 20000,
+      "scale_exponent": 0.4
+    }
+  ],
+  "costing": {
+    "policy": "standard",
+    "labour_applied": "routing minutes x work-centre labour rate",
+    "overhead_applied": "routing minutes x work-centre overhead rate",
+    "variances": [
+      "material usage",
+      "labour",
+      "overhead",
+      "purchase price",
+      "yield and scrap"
+    ],
+    "expected_standard_cost_usd": {
+      "128": 540,
+      "256": 550,
+      "512": 574
+    },
+    "expected_conversion_usd_per_unit": 18.0,
+    "expected_landed_uplift_pct": 3.0
+  },
+  "customers": [
+    {
+      "code": "C-DIST-EA",
+      "name": "East Africa Distribution Ltd",
+      "kind": "distributor",
+      "share": 0.16,
+      "terms_days": 45,
+      "rebate_pct": 1.5
+    },
+    {
+      "code": "C-DIST-GULF",
+      "name": "Gulf Trade Partners",
+      "kind": "distributor",
+      "share": 0.12,
+      "terms_days": 45,
+      "rebate_pct": 1.5
+    },
+    {
+      "code": "C-DIST-SA",
+      "name": "Southern Africa Mobile",
+      "kind": "distributor",
+      "share": 0.1,
+      "terms_days": 45,
+      "rebate_pct": 1.5
+    },
+    {
+      "code": "C-DIST-WA",
+      "name": "West Africa Connect",
+      "kind": "distributor",
+      "share": 0.09,
+      "terms_days": 45,
+      "rebate_pct": 1.5
+    },
+    {
+      "code": "C-DIST-SAS",
+      "name": "South Asia Wholesale",
+      "kind": "distributor",
+      "share": 0.08,
+      "terms_days": 45,
+      "rebate_pct": 1.5
+    },
+    {
+      "code": "C-DIST-SEA",
+      "name": "SE Asia Digital",
+      "kind": "distributor",
+      "share": 0.07,
+      "terms_days": 45,
+      "rebate_pct": 1.5
+    },
+    {
+      "code": "C-DIST-LAT",
+      "name": "LatAm Mobile Group",
+      "kind": "distributor",
+      "share": 0.05,
+      "terms_days": 45,
+      "rebate_pct": 1.5
+    },
+    {
+      "code": "C-DIST-EU",
+      "name": "Europe Direct Imports",
+      "kind": "distributor",
+      "share": 0.04,
+      "terms_days": 45,
+      "rebate_pct": 1.5
+    },
+    {
+      "code": "C-TEL-ALPHA",
+      "name": "Telco Alpha",
+      "kind": "operator",
+      "share": 0.1,
+      "terms_days": 60,
+      "rebate_pct": 2.5
+    },
+    {
+      "code": "C-TEL-BETA",
+      "name": "Telco Beta",
+      "kind": "operator",
+      "share": 0.07,
+      "terms_days": 60,
+      "rebate_pct": 2.5
+    },
+    {
+      "code": "C-TEL-GAMMA",
+      "name": "Telco Gamma",
+      "kind": "operator",
+      "share": 0.05,
+      "terms_days": 60,
+      "rebate_pct": 2.5
+    },
+    {
+      "code": "C-ONL-HUB",
+      "name": "Online Retail Hub",
+      "kind": "online",
+      "share": 0.07,
+      "terms_days": 30,
+      "rebate_pct": 0.5
+    }
+  ],
+  "sales_terms": {
+    "output_vat_pct": 18,
+    "return_rate": 0.012,
+    "return_lag_days": 30,
+    "warranty_provision_pct": 1.5,
+    "late_payment": {
+      "share_of_invoices": 0.1,
+      "extra_days": 15
+    },
+    "bad_debt_provision_pct_of_ar": 0.5
+  },
+  "simulation": {
+    "production_orders": {
+      "per_sku_per_week": 1,
+      "build_ahead_days": 7,
+      "fg_cover_days": 14
+    },
+    "procurement": {
+      "rm_cover_days": 30,
+      "po_cadence_days": 14,
+      "lead_time_buffer_days": 5,
+      "currency": "USD"
+    },
+    "sales": {
+      "invoices_per_customer_per_week": 1,
+      "lines_per_invoice": "SKUs ordered, weighted by variant mix"
+    },
+    "month_end": [
+      "payroll",
+      "depreciation",
+      "overhead absorption and variances",
+      "interest accrual",
+      "period close"
+    ]
+  },
+  "assertions": [
+    "trial balance balances",
+    "assets == liabilities + equity (balance sheet itself)",
+    "AR control account > 0 after credit sales and the allowance account is 0 or credit-only",
+    "fixed assets: cost - accumulated depreciation == net book value on the balance sheet; disposals reduce cost",
+    "cash flow classification residual == 0 (non-cash items disclosed separately)",
+    "units produced == units sold + units on hand + units scrapped",
+    "IMEI count on hand == finished-goods quantity in the ledger",
+    "revenue within +/- 8% of planned_units x expected_asp x (1 - rebate - returns)",
+    "first-pass yield within +/- 2 points of expected; net yield within +/- 1.5 points",
+    "applied overhead minus actual overhead within +/- 15% of applied"
+  ],
+  "pilot": {
+    "build_order": [
+      "SA-DISPLAY",
+      "SA-BATTERY",
+      "SA-CAM-FRONT",
+      "SA-AUDIO-HAPTIC",
+      "SA-CAM-REAR",
+      "SA-MAINBOARD-256",
+      "SA-ENCLOSURE-BLK",
+      "SA-PHONE-UNIT-256-BLK",
+      "FG-PHN-256-BLK"
+    ],
+    "primary_fg": "FG-PHN-256-BLK",
+    "default_qty": 5
+  }
+}

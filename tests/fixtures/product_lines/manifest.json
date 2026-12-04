@@ -1,0 +1,16 @@
+{
+  "default": "chiefalry_phone",
+  "env": "E2E_PRODUCT",
+  "products": [
+    {
+      "id": "chiefalry_phone",
+      "file": "chiefalry_phone.json",
+      "label": "Chiefalry Phone"
+    },
+    {
+      "id": "cargo_mule",
+      "file": "cargo_mule.json",
+      "label": "CargoMule (regression data)"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+// In tests/common/mod.rs add:
+pub mod product_line;
+// Keep phone_seed for variant expand until folded into product_line.

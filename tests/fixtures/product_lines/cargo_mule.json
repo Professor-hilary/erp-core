@@ -1,0 +1,364 @@
+{
+  "meta": {
+    "id": "cargo_mule",
+    "name": "CargoMule site delivery robot",
+    "currency": "UGX",
+    "description": "Legacy pilot product \u2014 data-driven, not hardcoded in tests"
+  },
+  "scale": {
+    "default": 1.0,
+    "min": 0.1,
+    "max": 1.0,
+    "distribution": "fixed",
+    "rules": {}
+  },
+  "demand_plan": {
+    "annual_units_at_scale_1": 500,
+    "monthly_weights": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "quarter_shares": [
+      0.25,
+      0.25,
+      0.25,
+      0.25
+    ],
+    "expected_asp_usd": 0,
+    "expected_gross_margin_pct": 40
+  },
+  "warehouses": [
+    {
+      "code": "WH-RM",
+      "name": "Raw materials"
+    },
+    {
+      "code": "WH-FG",
+      "name": "Finished goods"
+    },
+    {
+      "code": "WH-WIP",
+      "name": "WIP"
+    }
+  ],
+  "work_centers": [
+    {
+      "code": "WC-ASSY",
+      "name": "Assembly Bench",
+      "dept": "Production",
+      "labour_rate_hr": 15000
+    },
+    {
+      "code": "WC-FINISH",
+      "name": "Finishing Station",
+      "dept": "Production",
+      "labour_rate_hr": 12000
+    }
+  ],
+  "vendors": [
+    {
+      "code": "V-ROBOT-RM",
+      "name": "Robotics components supplier",
+      "terms_days": 30
+    }
+  ],
+  "customers": [
+    {
+      "code": "C-ROBOT-DIST",
+      "name": "Robotics distributor",
+      "kind": "distributor",
+      "share": 1.0,
+      "terms_days": 30,
+      "rebate_pct": 0
+    }
+  ],
+  "items": [
+    {
+      "code": "MCU-STM32",
+      "name": "STM32 MCU",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "pc",
+      "std_cost": 45000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 50,
+      "tracking": "none"
+    },
+    {
+      "code": "MCU-ESP32",
+      "name": "ESP32 Module",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "pc",
+      "std_cost": 28000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 40,
+      "tracking": "none"
+    },
+    {
+      "code": "IMU-9DOF",
+      "name": "9-DOF IMU",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "pc",
+      "std_cost": 55000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 30,
+      "tracking": "none"
+    },
+    {
+      "code": "ESC-40A",
+      "name": "ESC 40A",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "pc",
+      "std_cost": 35000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 40,
+      "tracking": "none"
+    },
+    {
+      "code": "MTR-BLDC",
+      "name": "BLDC Motor",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "pc",
+      "std_cost": 42000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 40,
+      "tracking": "none"
+    },
+    {
+      "code": "BAT-4S5AH",
+      "name": "Battery 4S 5Ah",
+      "type": "RM",
+      "cat": "RAW-POWER",
+      "uom": "pc",
+      "std_cost": 180000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 20,
+      "tracking": "none"
+    },
+    {
+      "code": "PCB-CTRL-V1",
+      "name": "Control PCB v1",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "pc",
+      "std_cost": 25000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 30,
+      "tracking": "none"
+    },
+    {
+      "code": "FRM-GROUND",
+      "name": "Ground Robot Chassis",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "pc",
+      "std_cost": 220000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 20,
+      "tracking": "none"
+    },
+    {
+      "code": "SENS-US",
+      "name": "Ultrasonic Sensor",
+      "type": "RM",
+      "cat": "RAW-ELEC",
+      "uom": "pc",
+      "std_cost": 12000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 40,
+      "tracking": "none"
+    },
+    {
+      "code": "CBL-HARN",
+      "name": "Wiring Harness",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "pc",
+      "std_cost": 15000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 30,
+      "tracking": "none"
+    },
+    {
+      "code": "FST-KIT",
+      "name": "Fastener Kit",
+      "type": "RM",
+      "cat": "RAW-MECH",
+      "uom": "kit",
+      "std_cost": 8000,
+      "vendor": "V-ROBOT-RM",
+      "moq": 50,
+      "tracking": "none"
+    },
+    {
+      "code": "SA-CTRL-CORE",
+      "name": "Control core sub-assembly",
+      "type": "SA",
+      "cat": "SA",
+      "uom": "pc",
+      "tracking": "none"
+    },
+    {
+      "code": "SA-PROP-GROUND",
+      "name": "Propulsion sub-assembly",
+      "type": "SA",
+      "cat": "SA",
+      "uom": "pc",
+      "tracking": "none"
+    },
+    {
+      "code": "FG-CARGO-MULE",
+      "name": "CargoMule delivery robot",
+      "type": "FG",
+      "cat": "FG",
+      "uom": "pc",
+      "tracking": "none"
+    }
+  ],
+  "boms": [
+    {
+      "output": "SA-CTRL-CORE",
+      "qty": 1,
+      "lines": [
+        {
+          "component": "MCU-STM32",
+          "qty": 1,
+          "scrap_pct": 0
+        },
+        {
+          "component": "MCU-ESP32",
+          "qty": 1,
+          "scrap_pct": 0
+        },
+        {
+          "component": "IMU-9DOF",
+          "qty": 1,
+          "scrap_pct": 0
+        },
+        {
+          "component": "PCB-CTRL-V1",
+          "qty": 1,
+          "scrap_pct": 0
+        }
+      ]
+    },
+    {
+      "output": "SA-PROP-GROUND",
+      "qty": 1,
+      "lines": [
+        {
+          "component": "MTR-BLDC",
+          "qty": 2,
+          "scrap_pct": 0
+        },
+        {
+          "component": "ESC-40A",
+          "qty": 2,
+          "scrap_pct": 0
+        },
+        {
+          "component": "FRM-GROUND",
+          "qty": 1,
+          "scrap_pct": 0
+        }
+      ]
+    },
+    {
+      "output": "FG-CARGO-MULE",
+      "qty": 1,
+      "lines": [
+        {
+          "component": "SA-CTRL-CORE",
+          "qty": 1,
+          "scrap_pct": 0
+        },
+        {
+          "component": "SA-PROP-GROUND",
+          "qty": 1,
+          "scrap_pct": 0
+        },
+        {
+          "component": "BAT-4S5AH",
+          "qty": 1,
+          "scrap_pct": 0
+        },
+        {
+          "component": "SENS-US",
+          "qty": 2,
+          "scrap_pct": 0
+        },
+        {
+          "component": "CBL-HARN",
+          "qty": 1,
+          "scrap_pct": 0
+        },
+        {
+          "component": "FST-KIT",
+          "qty": 2,
+          "scrap_pct": 0
+        }
+      ]
+    }
+  ],
+  "routings": [
+    {
+      "item": "FG-CARGO-MULE",
+      "ops": [
+        {
+          "seq": 10,
+          "wc": "WC-ASSY",
+          "min_per_unit": 30
+        },
+        {
+          "seq": 20,
+          "wc": "WC-FINISH",
+          "min_per_unit": 20
+        }
+      ]
+    }
+  ],
+  "pilot": {
+    "build_order": [
+      "SA-CTRL-CORE",
+      "SA-PROP-GROUND",
+      "FG-CARGO-MULE"
+    ],
+    "primary_fg": "FG-CARGO-MULE",
+    "default_qty": 10
+  },
+  "plant_overheads": [],
+  "admin_overheads": [],
+  "departments": [],
+  "fixed_assets": [],
+  "payroll": {},
+  "capital": {},
+  "calendar": {},
+  "landed_cost": {},
+  "depreciation": {},
+  "costing": {
+    "method": "standard"
+  },
+  "sales_terms": {},
+  "simulation": {},
+  "assertions": [
+    "trial_balance_ok",
+    "fg_completed_qty"
+  ],
+  "variants": {
+    "axes": []
+  }
+}
