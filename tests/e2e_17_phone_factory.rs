@@ -3,7 +3,8 @@
 //! Phase 1 — master data: warehouses, categories, partners, expanded catalog.
 //! Phase 2 — manufacturing structure: work centres, BOMs, routings, FA classes/assets.
 //! Phase 3 — pilot operating cycle: procure RMs → build SA tree → FG completion.
-//!           IMEI + landed-cost asserts are soft-gated until those APIs ship.
+//! Phase 4 — sell pilot FG to distributor.
+//!           IMEI + landed-cost asserts soft-gated until migrations/services land.
 //!
 //!   E2E_SEED=<n> cargo test --test e2e_17_phone_factory -- --nocapture
 
@@ -564,16 +565,19 @@ async fn phone_factory_mfg_structure() -> E2eResult<()> {
             .post(
                 "/api/fixedassets/asset/create",
                 json!({
-                    "asset_name": format!("{} ×{count}", fa.name),
                     "asset_code": fa.code,
+                    "asset_name": format!("{} ×{count}", fa.name),
+                    "description": format!("Phone factory {}", fa.name),
                     "class_id": class_id,
-                    "acquisition_date": "2026-01-15",
-                    "acquisition_cost": format!("{total:.2}"),
-                    "useful_life_years": fa.life_years.round() as i32,
-                    "salvage_value": format!("{:.2}", total * 0.05),
-                    "depreciation_method": "straight_line",
                     "location": "Phone factory",
-                    "status": "draft"
+                    "acquisition_date": "2026-01-15",
+                    "original_cost": format!("{total:.2}"),
+                    "is_capitalized": false,
+                    "useful_life_years": fa.life_years.round() as i32,
+                    "residual_value": format!("{:.2}", total * 0.05),
+                    "depreciation_method": "Straight_Line",
+                    "depreciation_start_date": "2026-01-15",
+                    "status": "In_Use"
                 }),
             )
             .await
@@ -755,12 +759,64 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
         .ok_or("vendor uuid")?
         .to_string();
 
-    // ----- Buy phone RMs that have a concrete std_cost (skip rollup SAs/FGs) -----
+    // ----- BOM-aware RM demand for the pilot build tree -----
+    // e.g. SA-AUDIO-HAPTIC needs 3× RM-MIC-MEMS per unit → qty 5 needs ≥15 mics.
     let items = expand_items(seed);
+    let boms = expand_boms(seed);
+    let build_skus = [
+        "SA-DISPLAY",
+        "SA-BATTERY",
+        "SA-CAM-FRONT",
+        "SA-AUDIO-HAPTIC",
+        "SA-CAM-REAR",
+        "SA-MAINBOARD-256",
+        "SA-ENCLOSURE-BLK",
+        "SA-PHONE-UNIT-256-BLK",
+        "FG-PHN-256-BLK",
+    ];
+    let mut demand: HashMap<String, f64> = HashMap::new();
+    // recursive explode via expanded BOM map
+    let bom_map: HashMap<String, &phone_seed::ExpandedBom> =
+        boms.iter().map(|b| (b.output_sku.clone(), b)).collect();
+    fn accumulate(
+        sku: &str,
+        need: f64,
+        bom_map: &HashMap<String, &phone_seed::ExpandedBom>,
+        demand: &mut HashMap<String, f64>,
+        depth: usize,
+    ) {
+        if depth > 8 {
+            return;
+        }
+        if let Some(bom) = bom_map.get(sku) {
+            for (comp, qty_per, scrap_pct) in &bom.lines {
+                let factor = 1.0 + scrap_pct / 100.0;
+                let child_need = need * qty_per * factor;
+                if bom_map.contains_key(comp) {
+                    accumulate(comp, child_need, bom_map, demand, depth + 1);
+                } else {
+                    *demand.entry(comp.clone()).or_insert(0.0) += child_need;
+                }
+            }
+        } else {
+            *demand.entry(sku.to_string()).or_insert(0.0) += need;
+        }
+    }
+    for sku in &build_skus {
+        accumulate(sku, qty as f64, &bom_map, &mut demand, 0);
+    }
+    // buffer 25% for yield / rounding
+    for v in demand.values_mut() {
+        *v *= 1.25;
+    }
+    println!(
+        "✓ pilot RM demand lines={} (e.g. MIC need≈{:.0})",
+        demand.len(),
+        demand.get("RM-MIC-MEMS").copied().unwrap_or(0.0)
+    );
+
     let rows = inventory_rows(&ctx).await?;
     let mut bill_items = Vec::new();
-    // Buy enough for pilot tree + scrap buffer
-    let buy_mult = (qty as f64 * 1.15).ceil() as i64;
     for it in &items {
         if it.item_type != "RM" && it.item_type != "PKG" {
             continue;
@@ -775,14 +831,9 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
         if serial == 0 {
             continue;
         }
-        // High-volume passives: buy larger packs; discrete: buy_mult
-        let q = if std < 0.05 {
-            (buy_mult as f64 * 50.0).ceil() as i64
-        } else if std < 1.0 {
-            buy_mult * 5
-        } else {
-            buy_mult
-        };
+        let needed = demand.get(&it.sku).copied().unwrap_or(0.0).ceil() as i64;
+        // always buy at least pilot qty for discrete parts; passives get floor from demand
+        let q = needed.max(qty).max(1);
         bill_items.push(json!({
             "stock_item_id": serial,
             "description": it.name,
@@ -914,5 +965,102 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
 
     ctx.save_state().map_err(|e| e.to_string())?;
     println!("✅ phone_factory_pilot_cycle OK — qty={qty} FG on hand");
+    Ok(())
+}
+
+
+/// Phase 4 — sell pilot FG to a distributor (order-to-cash on phone SKU).
+#[tokio::test]
+async fn phone_factory_pilot_sell() -> E2eResult<()> {
+    let seed = phone_seed::seed();
+    let ctx = TestContext::from_saved_state()
+        .await
+        .map_err(|e| format!("need pilot cycle state: {e}"))?;
+
+    let rows = inventory_rows(&ctx).await?;
+    let fg = rows
+        .iter()
+        .find(|r| r["sku"].as_str() == Some("FG-PHN-256-BLK"))
+        .ok_or("FG-PHN-256-BLK missing — run phone_factory_pilot_cycle")?;
+    let stock_item_id = fg["serial_id"].as_i64().ok_or("FG serial_id")?;
+    let on_hand = fg
+        .get("quantity_on_hand")
+        .or_else(|| fg.get("qty_on_hand"))
+        .or_else(|| fg.get("quantity"))
+        .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+        .unwrap_or(0.0);
+    assert!(on_hand >= 1.0, "need FG on hand to sell, got {on_hand}");
+    let sell_qty = on_hand.min(2.0).max(1.0);
+
+    let (s, cbody) = ctx
+        .client
+        .get("/api/sales/list/customers")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "list customers: {s} {cbody}");
+    let customers = cbody["data"].as_array().cloned().unwrap_or_default();
+    let customer_uuid = customers
+        .iter()
+        .find(|c| c["code"].as_str() == Some("C-DIST-EA"))
+        .or_else(|| customers.first())
+        .and_then(|c| c["uuid"].as_str())
+        .ok_or("customer uuid")?
+        .to_string();
+
+    let list_price = phone_seed::list_price_usd(seed, "256").unwrap_or(899.0);
+    // tenant books may be UGX; markup path is safer if multi-currency not wired
+    let invoice_number = format!("INV-PHN-{}", chrono::Utc::now().timestamp_millis());
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/sales/create/sale",
+            json!({
+                "invoice_number": invoice_number,
+                "customer_uuid": customer_uuid,
+                "issue_date": "2026-02-20",
+                "due_date": "2026-04-05",
+                "settlement_type": "credit",
+                "items": [{
+                    "stock_item_id": stock_item_id,
+                    "description": "Chiefalry Phone 256GB Obsidian Black",
+                    "quantity": format!("{sell_qty}"),
+                    "unit_price": "0",
+                    "markup_percent": "40",
+                    "tax_rate": "18"
+                }]
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "create phone sale: {s} {body}");
+    println!("✓ phone invoice {invoice_number} qty={sell_qty} (list_price_usd≈{list_price})");
+
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/sales/post/sale/invoice",
+            json!({
+                "invoice_number": invoice_number,
+                "receivable_code": "110301",
+                "revenue_code": "410100",
+                "output_vat_code": "210701",
+                "cash_account_code": null
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "post phone sale: {s} {body}");
+    println!("✓ phone credit invoice posted");
+
+    ctx.assert_trial_balance_ok("2026-02-28")
+        .await
+        .map_err(|e| e.to_string())?;
+    println!("✓ trial balance OK after phone sell");
+
+    // Soft gates for serial ship
+    println!("· soft-gate: ship specific IMEIs on invoice — serial API pending");
+
+    ctx.save_state().map_err(|e| e.to_string())?;
+    println!("✅ phone_factory_pilot_sell OK");
     Ok(())
 }
