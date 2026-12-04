@@ -1,5 +1,6 @@
 {
   "default": "chiefalry_phone",
+  "engine": "cargo_mule",
   "env": "E2E_PRODUCT",
   "products": [
     {
@@ -10,7 +11,7 @@
     {
       "id": "cargo_mule",
       "file": "cargo_mule.json",
-      "label": "CargoMule (regression data)"
+      "label": "Engine cert fixture (small BOM)"
     }
   ]
 }

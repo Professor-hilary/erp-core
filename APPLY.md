@@ -1,23 +1,22 @@
-# Next patch — wire product_line into execution
+# JSON product-line for all product-coupled e2e tests
+
+## Convention
+- **engine()** (`manifest.engine` = `cargo_mule`): e2e_03, e2e_07, e2e_08 — manufacturing engine certs
+- **active()** (`manifest.default` = `chiefalry_phone`): e2e_17, e2e_09 preference
+
+Both are JSON under `tests/fixtures/product_lines/`. No product topology in Rust.
 
 ## Files
-- tests/common/mod.rs          — `pub mod product_line`
-- tests/e2e_09_order_to_cash.rs — sell primary_fg from JSON (fallback any FG-*)
-- tests/e2e_17_phone_factory.rs — pilot build_order + primary_fg from product_line
+- tests/common/product_line.rs  — engine(), purchasable_rms(), pilot_sa_codes()
+- tests/fixtures/product_lines/manifest.json — engine key
+- tests/e2e_03_inventory.rs
+- tests/e2e_07_procure_to_pay.rs
+- tests/e2e_08_manufacturing.rs
+- tests/common/fixtures.rs — deprecated product consts
 
 ## Apply
 ```bash
 cd ~/Documents/Projects/Rust/erp-core
-tar xzf next_product_line_wire.tar.gz
-cargo test --test e2e_09_order_to_cash --test e2e_17_phone_factory -- --nocapture
+tar xzf json_all_tests.tar.gz
+cargo test -- --nocapture
 ```
-
-Optional:
-```bash
-E2E_PRODUCT=cargo_mule cargo test --test e2e_17_phone_factory -- --nocapture
-```
-(cargo_mule pilot needs catalog/BOM seed for that product — phone path remains default green.)
-
-## After apply
-e2e_09 no longer imports FG_CARGO_MULE.
-e2e_17 pilot SKUs come from product_lines/*.json `pilot` block.

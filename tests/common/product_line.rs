@@ -246,6 +246,107 @@ pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
     demand
 }
 
+
+/// Engine-cert product line (manifest.engine, default cargo_mule).
+/// Small BOM for labour/OH/scrap certs — still JSON, not Rust constants.
+pub fn engine_id() -> String {
+    #[derive(Deserialize)]
+    struct M {
+        #[serde(default)]
+        engine: Option<String>,
+        default: String,
+    }
+    let m: M = serde_json::from_str(MANIFEST_RAW).expect("manifest");
+    m.engine.unwrap_or_else(|| "cargo_mule".into())
+}
+
+pub fn load(id: &str) -> ProductLine {
+    let mut line: ProductLine =
+        serde_json::from_str(raw_for(id)).unwrap_or_else(|e| panic!("parse {id}: {e}"));
+    line.meta.id = id.to_string();
+    line
+}
+
+pub fn engine() -> ProductLine {
+    load(&engine_id())
+}
+
+#[derive(Debug, Clone)]
+pub struct PurchasableRm {
+    pub sku: String,
+    pub name: String,
+    pub unit: String,
+    pub standard_cost: String,
+    pub unit_price: String,
+    pub qty_buy: String,
+}
+
+/// RM rows for P2P / catalog (from JSON items type=RM|PKG).
+pub fn purchasable_rms(line: &ProductLine) -> Vec<PurchasableRm> {
+    let mut out = Vec::new();
+    for i in &line.items {
+        let ty = i["type"].as_str().or_else(|| i["item_type"].as_str()).unwrap_or("");
+        if ty != "RM" && ty != "PKG" {
+            continue;
+        }
+        let sku = i["code"]
+            .as_str()
+            .or_else(|| i["sku"].as_str())
+            .unwrap_or("")
+            .to_string();
+        if sku.is_empty() {
+            continue;
+        }
+        let name = i["name"].as_str().unwrap_or(&sku).to_string();
+        let unit = i["uom"].as_str().or_else(|| i["unit"].as_str()).unwrap_or("pc").to_string();
+        let cost = i["std_cost"]
+            .as_f64()
+            .or_else(|| i["std_cost"].as_str().and_then(|s| s.parse().ok()))
+            .unwrap_or(0.0);
+        if cost <= 0.0 {
+            continue;
+        }
+        let cost_s = if cost.fract() == 0.0 {
+            format!("{}", cost as i64)
+        } else {
+            format!("{cost:.4}")
+        };
+        let moq = i["moq"].as_u64().unwrap_or(10);
+        out.push(PurchasableRm {
+            sku,
+            name,
+            unit,
+            standard_cost: cost_s.clone(),
+            unit_price: cost_s,
+            qty_buy: moq.to_string(),
+        });
+    }
+    out
+}
+
+pub fn item_codes_of_type(line: &ProductLine, ty: &str) -> Vec<String> {
+    line.items
+        .iter()
+        .filter(|i| i["type"].as_str().or_else(|| i["item_type"].as_str()) == Some(ty))
+        .filter_map(|i| {
+            i["code"]
+                .as_str()
+                .or_else(|| i["sku"].as_str())
+                .map(|s| s.to_string())
+        })
+        .collect()
+}
+
+/// SA codes in pilot build_order (everything before primary FG).
+pub fn pilot_sa_codes(line: &ProductLine) -> Vec<String> {
+    let fg = primary_fg(line);
+    build_order(line)
+        .into_iter()
+        .filter(|s| s != &fg && !s.starts_with("FG-"))
+        .collect()
+}
+
+
 #[cfg(test)]
 mod unit {
     use super::*;

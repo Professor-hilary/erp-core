@@ -4,7 +4,8 @@
 mod common;
 
 use common::client::extract_uuid;
-use common::fixtures::{self, FG_CARGO_MULE, RMS, SA_CTRL_CORE, SA_PROP_GROUND};
+use common::fixtures::{self};
+use common::product_line;
 use common::{E2eResult, TestContext};
 use serde_json::{Value, json};
 
@@ -33,6 +34,18 @@ fn find_by_sku<'a>(inv: &'a Value, sku: &str) -> Result<&'a Value, String> {
 #[tokio::test]
 async fn inventory_master_data() -> E2eResult<()> {
     let ctx = TestContext::from_saved_state().await?;
+    let line = product_line::engine();
+    let rms = product_line::purchasable_rms(&line);
+    let primary_fg = product_line::primary_fg(&line);
+    let sa_codes = product_line::pilot_sa_codes(&line);
+    let sa_a = sa_codes.get(0).map(|s| s.as_str()).unwrap_or("SA-1");
+    let sa_b = sa_codes.get(1).map(|s| s.as_str()).unwrap_or("SA-2");
+    println!(
+        "✓ engine product_line id={} fg={primary_fg} rms={} sas={:?}",
+        line.meta.id,
+        rms.len(),
+        sa_codes
+    );
 
     let inv_rm = acct(&ctx, &["110701"]);
     let inv_fg = acct(&ctx, &["110703"]);
@@ -48,7 +61,7 @@ async fn inventory_master_data() -> E2eResult<()> {
             "Raw Materials Store",
             "Electronics & mechanical leaves",
         ),
-        ("WH-FG", "Finished Goods Store", "Ship-ready robots"),
+        ("WH-FG", "Finished Goods Store", "Ship-ready finished goods"),
         ("WH-WIP", "WIP Floor", "Optional bin — not a stock item"),
     ];
     let mut wh_serials = std::collections::HashMap::new();
@@ -168,7 +181,7 @@ async fn inventory_master_data() -> E2eResult<()> {
     // =========================================================================
     // 3. RM items (purchased later in e2e_05)
     // =========================================================================
-    for rm in RMS {
+    for rm in &rms {
         let cat = if rm.sku.starts_with("FRM") || rm.sku.starts_with("FST") {
             cat_uuids.get("RAW-MECH").unwrap()
         } else {
@@ -207,21 +220,21 @@ async fn inventory_master_data() -> E2eResult<()> {
 
     for (sku, name, cost, price, wh) in [
         (
-            SA_CTRL_CORE,
+            sa_a,
             "Control core subassembly",
             "150000",
             "0",
             wh_rm,
         ),
         (
-            SA_PROP_GROUND,
+            sa_b,
             "Ground propulsion subassembly",
             "200000",
             "0",
             wh_rm,
         ),
         (
-            FG_CARGO_MULE,
+            primary_fg.as_str(),
             "CargoMule site delivery robot",
             "0",
             "1500000",
@@ -270,20 +283,20 @@ async fn inventory_master_data() -> E2eResult<()> {
     let n = inv["data"].as_array().map(|a| a.len()).unwrap_or(0);
     // RMS + 2 SA + 1 FG
     assert!(
-        n >= RMS.len() + 3,
+        n >= rms.len() + 3,
         "expected ≥{} items, got {n}",
-        RMS.len() + 3
+        rms.len() + 3
     );
 
-    for rm in RMS {
-        let _ = find_by_sku(&inv, rm.sku)?;
+    for rm in &rms {
+        let _ = find_by_sku(&inv, rm.sku.as_str())?;
     }
-    let _ = find_by_sku(&inv, FG_CARGO_MULE)?;
-    let _ = find_by_sku(&inv, SA_CTRL_CORE)?;
-    let _ = find_by_sku(&inv, SA_PROP_GROUND)?;
+    let _ = find_by_sku(&inv, primary_fg.as_str())?;
+    let _ = find_by_sku(&inv, sa_a)?;
+    let _ = find_by_sku(&inv, sa_b)?;
     println!("✓ list inventory n={n} (all catalog SKUs present)");
 
-    let fg_row = find_by_sku(&inv, FG_CARGO_MULE)?;
+    let fg_row = find_by_sku(&inv, primary_fg.as_str())?;
     let fg_uuid = extract_uuid(fg_row, &["uuid"]).map_err(|e| e.to_string())?;
     let (s, body) = ctx
         .client
@@ -291,7 +304,7 @@ async fn inventory_master_data() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "get FG item: {s} {body}");
-    println!("✓ get item FG-CARGO-MULE");
+    println!("✓ get item {primary_fg}");
 
     ctx.save_state().map_err(|e| e.to_string())?;
 
@@ -367,9 +380,9 @@ async fn inventory_master_data() -> E2eResult<()> {
     assert!(ok(s), "list inventory after bulk: {s}");
     let n_all = body["data"].as_array().map(|a| a.len()).unwrap_or(0);
     assert!(
-        n_all >= RMS.len() + 3 + fixtures::SCALE_MODULES,
+        n_all >= rms.len() + 3 + fixtures::SCALE_MODULES,
         "expected expanded catalog ≥{}, got {n_all}",
-        RMS.len() + 3 + fixtures::SCALE_MODULES
+        rms.len() + 3 + fixtures::SCALE_MODULES
     );
     println!(
         "✓ bulk catalog modules={} rms+ ≥{} total_items={n_all}",

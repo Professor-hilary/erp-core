@@ -3,7 +3,8 @@ mod common;
 use common::{
     E2eResult, TestContext,
     client::extract_uuid,
-    fixtures::{self, RMS},
+    fixtures::{self},
+    product_line,
 };
 // FG only if needed
 use serde_json::json;
@@ -15,6 +16,8 @@ fn ok(status: reqwest::StatusCode) -> bool {
 #[tokio::test]
 async fn procure_to_pay() -> E2eResult<()> {
     let mut ctx = TestContext::from_saved_state().await?;
+    let line = product_line::engine();
+    let rms = product_line::purchasable_rms(&line);
 
     // Ensure we have cash / equity / AP context from earlier phases
     if ctx.vendors.is_empty() {
@@ -55,25 +58,25 @@ async fn procure_to_pay() -> E2eResult<()> {
         .ok_or_else(|| String::from("inventory data not an array"))?;
 
     let mut bill_items = Vec::new();
-    for rm in RMS {
+    for rm in &rms {
         let row = rows
             .iter()
-            .find(|i| i["sku"].as_str() == Some(rm.sku))
+            .find(|i| i["sku"].as_str() == Some(rm.sku.as_str()))
             .ok_or_else(|| format!("sku {} missing — run e2e_03_inventory first", rm.sku))?;
         let stock_item_id = row["serial_id"]
             .as_i64()
             .ok_or_else(|| format!("serial_id missing for {}", rm.sku))?;
         bill_items.push(json!({
             "stock_item_id": stock_item_id,
-            "description": rm.name,
-            "quantity": fixtures::scaled_qty_buy(rm.qty_buy),
-            "unit_price": rm.unit_price,
+            "description": rm.name.as_str(),
+            "quantity": fixtures::scaled_qty_buy(rm.qty_buy.as_str()),
+            "unit_price": rm.unit_price.as_str(),
             "tax_rate": "18"
         }));
         println!(
             "✓ bill line {} serial={stock_item_id} qty={}",
             rm.sku,
-            fixtures::scaled_qty_buy(rm.qty_buy)
+            fixtures::scaled_qty_buy(rm.qty_buy.as_str())
         );
     }
     assert!(!bill_items.is_empty(), "no RM lines for purchase bill");
@@ -89,7 +92,7 @@ async fn procure_to_pay() -> E2eResult<()> {
                 "vendor_uuid": vendor_uuid,
                 "bill_date": "2026-01-20",
                 "due_date": "2026-02-20",
-                "reference": "PO-ROBOTICS-RM",
+                "reference": format!("PO-{}-RM", line.meta.id),
                 "settlement_type": "credit",
                 "payment_status": "unpaid",
                 "items": bill_items
