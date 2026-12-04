@@ -1,11 +1,11 @@
-//! Chiefalry Phone factory e2e.
+//! Product-line execution e2e (default: Chiefalry Phone via product_lines/manifest).
 //!
-//! Phase 1 — master data: warehouses, categories, partners, expanded catalog.
-//! Phase 2 — manufacturing structure: work centres, BOMs, routings, FA classes/assets.
-//! Phase 3 — pilot operating cycle: procure RMs → build SA tree → FG completion.
-//! Phase 4 — sell pilot FG to distributor.
-//!           IMEI + landed-cost asserts soft-gated until migrations/services land.
+//! Phase 1 — master data from active product JSON (+ phone variant expand when applicable).
+//! Phase 2 — work centres, BOMs, routings, FA.
+//! Phase 3 — pilot: procure → build_order → complete primary_fg.
+//! Phase 4 — sell primary_fg.
 //!
+//!   E2E_PRODUCT=chiefalry_phone|cargo_mule  (default: chiefalry_phone)
 //!   E2E_SEED=<n> cargo test --test e2e_17_phone_factory -- --nocapture
 
 mod common;
@@ -14,7 +14,10 @@ use common::phone_seed::{
     self, asset_account_for_cat, expand_boms, expand_items, expand_routings, item_type_api,
     resolve_scale, scaled_equipment_count, scaled_headcount, scaled_monthly_overhead,
 };
-use common::{E2eResult, TestContext, client::extract_uuid};
+use common::{
+    E2eResult, TestContext, client::extract_uuid,
+    product_line,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -783,17 +786,14 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
     // e.g. SA-AUDIO-HAPTIC needs 3× RM-MIC-MEMS per unit → qty 5 needs ≥15 mics.
     let items = expand_items(seed);
     let boms = expand_boms(seed);
-    let build_skus = [
-        "SA-DISPLAY",
-        "SA-BATTERY",
-        "SA-CAM-FRONT",
-        "SA-AUDIO-HAPTIC",
-        "SA-CAM-REAR",
-        "SA-MAINBOARD-256",
-        "SA-ENCLOSURE-BLK",
-        "SA-PHONE-UNIT-256-BLK",
-        "FG-PHN-256-BLK",
-    ];
+    let line = product_line::active();
+    let build_skus = product_line::build_order(&line);
+    let primary_fg = product_line::primary_fg(&line);
+    println!(
+        "✓ product_line id={} primary_fg={primary_fg} build_steps={}",
+        line.meta.id,
+        build_skus.len()
+    );
     let mut demand: HashMap<String, f64> = HashMap::new();
     // recursive explode via expanded BOM map
     let bom_map: HashMap<String, &phone_seed::ExpandedBom> =
@@ -923,21 +923,13 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
     let sku_uuid = resolve_item_uuids(&ctx).await?;
 
     // Build order (leaf SAs → higher SAs → FG). Non-phantom: must stock children first.
-    let build_order = [
-        "SA-DISPLAY",
-        "SA-BATTERY",
-        "SA-CAM-FRONT",
-        "SA-AUDIO-HAPTIC",
-        "SA-CAM-REAR",
-        "SA-MAINBOARD-256",
-        "SA-ENCLOSURE-BLK",
-        "SA-PHONE-UNIT-256-BLK",
-        "FG-PHN-256-BLK",
-    ];
+    let line = product_line::active();
+    let build_order = product_line::build_order(&line);
+    let primary_fg = product_line::primary_fg(&line);
 
     let mut fg_completed = 0.0_f64;
     for sku in &build_order {
-        let Some(uuid) = sku_uuid.get(*sku) else {
+        let Some(uuid) = sku_uuid.get(sku.as_str()) else {
             return Err(format!("SKU {sku} missing — Phase 1 catalog incomplete").into());
         };
         let dest = if sku.starts_with("FG-") {
@@ -947,7 +939,7 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
             wh_rm
         };
         let done = manufacture_into_warehouse(&ctx, uuid, &qty_s, dest, sku).await?;
-        if *sku == "FG-PHN-256-BLK" {
+        if sku == &primary_fg {
             fg_completed = done;
         }
     }
@@ -956,16 +948,17 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
     // Certify completion via production-order response (same as e2e_08).
     assert!(
         fg_completed + 0.001 >= qty as f64,
-        "FG-PHN-256-BLK quantity_completed {fg_completed} < pilot qty {qty}"
+        "{primary_fg} quantity_completed {fg_completed} < pilot qty {qty}"
     );
-    println!("✓ FG-PHN-256-BLK completed qty={fg_completed} (pilot {qty}) into WH-FG serial={wh_fg}");
+    println!("✓ {primary_fg} completed qty={fg_completed} (pilot {qty}) into WH-FG serial={wh_fg}");
 
     // Soft gate: IMEI / serial registry
     // When inventory.serials (or item tracking=serial) exists, assert count == on_hand.
+    let primary_fg = product_line::primary_fg(&product_line::active());
     let tracking = seed
         .items
         .iter()
-        .find(|i| i.code.starts_with("FG-PHN-"))
+        .find(|i| i.code == primary_fg || i.code.starts_with("FG-PHN-"))
         .and_then(|i| i.tracking.clone());
     println!(
         "· soft-gate: IMEI registry (tracking={tracking:?}) — unit serial API pending; \
@@ -992,10 +985,11 @@ async fn phone_factory_pilot_sell() -> E2eResult<()> {
         .map_err(|e| format!("need pilot cycle state: {e}"))?;
 
     let rows = inventory_rows(&ctx).await?;
+    let primary_fg = product_line::primary_fg(&product_line::active());
     let fg = rows
         .iter()
-        .find(|r| r["sku"].as_str() == Some("FG-PHN-256-BLK"))
-        .ok_or("FG-PHN-256-BLK missing — run phone_factory_pilot_cycle")?;
+        .find(|r| r["sku"].as_str() == Some(primary_fg.as_str()))
+        .ok_or_else(|| format!("{primary_fg} missing — run phone_factory_pilot_cycle"))?;
     let stock_item_id = fg["serial_id"].as_i64().ok_or("FG serial_id")?;
     // On-hand is not on item master; pilot_cycle completed 5 into WH-FG.
     // Sell a small pilot qty; post will fail if WAVG layer is empty.

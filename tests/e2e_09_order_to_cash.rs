@@ -1,6 +1,9 @@
 mod common;
 
-use common::{E2eResult, TestContext, client::extract_uuid, fixtures::FG_CARGO_MULE};
+use common::{
+    E2eResult, TestContext, client::extract_uuid,
+    product_line,
+};
 use serde_json::json;
 
 fn ok(status: reqwest::StatusCode) -> bool {
@@ -104,13 +107,31 @@ async fn order_to_cash() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inventory: {s} {items_body}");
 
-    let stock_item_id = items_body["data"]
-        .as_array()
-        .unwrap()
+    // Prefer active product-line primary FG; fall back to any FG-* then legacy robot SKU.
+    let line = product_line::active();
+    let primary = product_line::primary_fg(&line);
+    let rows = items_body["data"].as_array().cloned().unwrap_or_default();
+    let fg_row = rows
         .iter()
-        .find(|i| i["sku"].as_str() == Some(FG_CARGO_MULE))
-        .and_then(|i| i["serial_id"].as_i64())
-        .ok_or("FG-CARGO-MULE missing — run manufacturing seed first")?;
+        .find(|i| i["sku"].as_str() == Some(primary.as_str()))
+        .or_else(|| {
+            rows.iter().find(|i| {
+                i["sku"]
+                    .as_str()
+                    .map(|s| s.starts_with("FG-"))
+                    .unwrap_or(false)
+            })
+        })
+        .ok_or_else(|| {
+            format!(
+                "no finished good in inventory (wanted {primary}) — run manufacturing / product pilot first"
+            )
+        })?;
+    let stock_item_id = fg_row["serial_id"]
+        .as_i64()
+        .ok_or("FG serial_id missing")?;
+    let fg_sku = fg_row["sku"].as_str().unwrap_or(primary.as_str());
+    println!("✓ OTC FG sku={fg_sku} (product_line primary={primary})");
 
     let invoice_number = format!("INV-{}", chrono::Utc::now().timestamp_millis());
     let (s, body) = ctx
@@ -125,7 +146,7 @@ async fn order_to_cash() -> E2eResult<()> {
                 "settlement_type": "credit",
                 "items": [{
                     "stock_item_id": stock_item_id,
-                    "description": "CargoMule finished good",
+                    "description": format!("{fg_sku} finished good"),
                     "quantity": "9",
                     "unit_price": "0",
                     "markup_percent": "40",
