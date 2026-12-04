@@ -2,6 +2,8 @@
 //!
 //! Phase 1 — master data: warehouses, categories, partners, expanded catalog.
 //! Phase 2 — manufacturing structure: work centres, BOMs, routings, FA classes/assets.
+//! Phase 3 — pilot operating cycle: procure RMs → build SA tree → FG completion.
+//!           IMEI + landed-cost asserts are soft-gated until those APIs ship.
 //!
 //!   E2E_SEED=<n> cargo test --test e2e_17_phone_factory -- --nocapture
 
@@ -54,7 +56,7 @@ async fn phone_factory_master_data() -> E2eResult<()> {
     let scale = resolve_scale();
     let seed = phone_seed::seed();
 
-    let mut ctx = match TestContext::from_saved_state().await {
+    let ctx = match TestContext::from_saved_state().await {
         Ok(c) => c,
         Err(_) => {
             println!("… no saved state — bootstrap_sme(manufacturing)");
@@ -567,7 +569,7 @@ async fn phone_factory_mfg_structure() -> E2eResult<()> {
                     "class_id": class_id,
                     "acquisition_date": "2026-01-15",
                     "acquisition_cost": format!("{total:.2}"),
-                    "useful_life_years": fa.life_years,
+                    "useful_life_years": fa.life_years.round() as i32,
                     "salvage_value": format!("{:.2}", total * 0.05),
                     "depreciation_method": "straight_line",
                     "location": "Phone factory",
@@ -591,5 +593,326 @@ async fn phone_factory_mfg_structure() -> E2eResult<()> {
     println!(
         "✅ phone_factory_mfg_structure OK — WC={wc_ok} BOM={bom_ok} RT={rt_ok} FA={fa_created}"
     );
+    Ok(())
+}
+
+
+/// Pilot qty for CI: enough to exercise the multi-level tree without flooding the ledger.
+fn pilot_qty(scale: f64) -> i64 {
+    // at least 2, at most 20 in CI band; full scale runs can raise via E2E_SEED later
+    let q = (2.0 + scale * 30.0).round() as i64;
+    q.clamp(2, 20)
+}
+
+async fn warehouse_serial(ctx: &TestContext, code: &str) -> E2eResult<i64> {
+    let (s, body) = ctx
+        .client
+        .get("/api/inventory/list/warehouses")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "list warehouses: {s} {body}");
+    let arr = body["data"].as_array().cloned().unwrap_or_default();
+    arr.iter()
+        .find(|w| w["code"].as_str() == Some(code))
+        .and_then(|w| w["serial_id"].as_i64())
+        .ok_or_else(|| format!("warehouse {code} missing").into())
+}
+
+async fn inventory_rows(ctx: &TestContext) -> E2eResult<Vec<Value>> {
+    let (s, body) = ctx
+        .client
+        .get("/api/inventory/list/inventory")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "list inventory: {s} {body}");
+    Ok(body["data"].as_array().cloned().unwrap_or_default())
+}
+
+async fn manufacture_into_warehouse(
+    ctx: &TestContext,
+    product_uuid: &str,
+    qty: &str,
+    warehouse_serial: i64,
+    label: &str,
+) -> E2eResult<()> {
+    let order_no = format!("PO-{}-{}", label, chrono::Utc::now().timestamp_millis());
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/manufacturing/create/production-order",
+            json!({
+                "order_number": order_no,
+                "product_item_uuid": product_uuid,
+                "quantity_ordered": qty,
+                "start_date": "2026-02-01",
+                "expected_completion_date": "2026-02-10"
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "create {label} PO: {s} {body}");
+    let po = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/manufacturing/apply/direct/material",
+            json!({
+                "warehouse_serial_id": warehouse_serial,
+                "production_order_uuid": po
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "issue {label} materials: {s} {body}");
+
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/manufacturing/start-production",
+            json!({ "production_order_uuid": po }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(
+        ok(s)
+            || body
+                .pointer("/data/status")
+                .and_then(|v| v.as_str())
+                == Some("In Progress")
+            || body
+                .pointer("/message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .contains("In Progress"),
+        "start {label}: {s} {body}"
+    );
+
+    // Optional: apply routing labour (ignore failures under strict gates)
+    let (_s, _b) = ctx
+        .client
+        .post(
+            "/api/manufacturing/apply/direct/labor",
+            json!({ "production_order_uuid": po }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/manufacturing/complete-production",
+            json!({
+                "production_order_uuid": po,
+                "completed_quantity": qty,
+                "fg_warehouse_serial": warehouse_serial
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "complete {label}: {s} {body}");
+    println!("✓ stocked {label} qty={qty} into warehouse_serial={warehouse_serial}");
+    Ok(())
+}
+
+/// Phase 3 — pilot buy → multi-level build → FG on hand.
+///
+/// Soft gates (logged, non-fatal until backend lands):
+/// - IMEI / unit serial registry on FG completion
+/// - Landed cost (freight/duty) rolled into unit cost on receipt
+#[tokio::test]
+async fn phone_factory_pilot_cycle() -> E2eResult<()> {
+    let scale = resolve_scale();
+    let seed = phone_seed::seed();
+    let qty = pilot_qty(scale.scale);
+    let qty_s = qty.to_string();
+
+    let ctx = TestContext::from_saved_state()
+        .await
+        .map_err(|e| format!("need Phase 1+2 state: {e}"))?;
+    println!(
+        "✓ pilot cycle on {} SCALE={:.4} pilot_qty={qty}",
+        ctx.company_name, scale.scale
+    );
+
+    let wh_rm = warehouse_serial(&ctx, "WH-RM").await?;
+    let wh_fg = warehouse_serial(&ctx, "WH-FG").await?;
+
+    // ----- Vendor (prefer phone seed code, else any) -----
+    let (s, vbody) = ctx
+        .client
+        .get("/api/procurement/list/vendors")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "list vendors: {s} {vbody}");
+    let vendors = vbody["data"].as_array().cloned().unwrap_or_default();
+    assert!(!vendors.is_empty(), "no vendors — run Phase 1");
+    let vendor_uuid = vendors
+        .iter()
+        .find(|v| v["code"].as_str() == Some("V-SEMI"))
+        .or_else(|| vendors.first())
+        .and_then(|v| v["uuid"].as_str())
+        .ok_or("vendor uuid")?
+        .to_string();
+
+    // ----- Buy phone RMs that have a concrete std_cost (skip rollup SAs/FGs) -----
+    let items = expand_items(seed);
+    let rows = inventory_rows(&ctx).await?;
+    let mut bill_items = Vec::new();
+    // Buy enough for pilot tree + scrap buffer
+    let buy_mult = (qty as f64 * 1.15).ceil() as i64;
+    for it in &items {
+        if it.item_type != "RM" && it.item_type != "PKG" {
+            continue;
+        }
+        let Some(std) = it.std_cost else { continue };
+        if std <= 0.0 {
+            continue;
+        }
+        let row = rows.iter().find(|r| r["sku"].as_str() == Some(it.sku.as_str()));
+        let Some(row) = row else { continue };
+        let serial = row["serial_id"].as_i64().unwrap_or(0);
+        if serial == 0 {
+            continue;
+        }
+        // High-volume passives: buy larger packs; discrete: buy_mult
+        let q = if std < 0.05 {
+            (buy_mult as f64 * 50.0).ceil() as i64
+        } else if std < 1.0 {
+            buy_mult * 5
+        } else {
+            buy_mult
+        };
+        bill_items.push(json!({
+            "stock_item_id": serial,
+            "description": it.name,
+            "quantity": q.to_string(),
+            "unit_price": format!("{std:.4}"),
+            "tax_rate": "18"
+        }));
+    }
+    assert!(
+        bill_items.len() >= 20,
+        "expected many RM bill lines, got {}",
+        bill_items.len()
+    );
+
+    // Chunk bills to avoid oversized payloads (e.g. 40 lines each)
+    let mut posted = 0usize;
+    for (chunk_i, chunk) in bill_items.chunks(40).enumerate() {
+        let bill_number = format!(
+            "BILL-PHN-{}-{}",
+            chunk_i,
+            chrono::Utc::now().timestamp_millis()
+        );
+        let (s, body) = ctx
+            .client
+            .post(
+                "/api/procurement/create/purchase",
+                json!({
+                    "bill_number": bill_number,
+                    "vendor_uuid": vendor_uuid,
+                    "bill_date": "2026-02-01",
+                    "due_date": "2026-03-15",
+                    "reference": format!("PHONE-PILOT-{}", chunk_i),
+                    "settlement_type": "credit",
+                    "payment_status": "unpaid",
+                    "items": chunk
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        assert!(ok(s), "create phone purchase chunk {chunk_i}: {s} {body}");
+        let bill_serial = body["data"]["serial_id"]
+            .as_i64()
+            .ok_or("bill serial_id")?;
+        let (s, body) = ctx
+            .client
+            .post(
+                "/api/procurement/post/credit/purchase",
+                json!({
+                    "bill_serial_id": bill_serial,
+                    "vat_tax_account": "110501",
+                    "payables_account": "210100",
+                    "cash_account": null
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        assert!(ok(s), "post phone purchase chunk {chunk_i}: {s} {body}");
+        posted += chunk.len();
+    }
+    println!("✓ procured phone RM/PKG lines={posted} (landed-cost API soft-gated)");
+
+    // Soft gate: landed cost
+    // When /api/procurement/apply/landed-cost exists, call it here and assert unit cost uplift.
+    println!("· soft-gate: landed cost (freight/duty) not applied — API pending");
+
+    // ----- Resolve UUIDs after stock-in -----
+    let sku_uuid = resolve_item_uuids(&ctx).await?;
+
+    // Build order (leaf SAs → higher SAs → FG). Non-phantom: must stock children first.
+    let build_order = [
+        "SA-DISPLAY",
+        "SA-BATTERY",
+        "SA-CAM-FRONT",
+        "SA-AUDIO-HAPTIC",
+        "SA-CAM-REAR",
+        "SA-MAINBOARD-256",
+        "SA-ENCLOSURE-BLK",
+        "SA-PHONE-UNIT-256-BLK",
+        "FG-PHN-256-BLK",
+    ];
+
+    for sku in &build_order {
+        let Some(uuid) = sku_uuid.get(*sku) else {
+            return Err(format!("SKU {sku} missing — Phase 1 catalog incomplete").into());
+        };
+        let dest = if sku.starts_with("FG-") {
+            wh_fg
+        } else {
+            // stock SAs into WH-RM so parent issue finds them
+            wh_rm
+        };
+        manufacture_into_warehouse(&ctx, uuid, &qty_s, dest, sku).await?;
+    }
+
+    // ----- FG on hand -----
+    let rows = inventory_rows(&ctx).await?;
+    let fg = rows
+        .iter()
+        .find(|r| r["sku"].as_str() == Some("FG-PHN-256-BLK"))
+        .ok_or("FG-PHN-256-BLK missing after completion")?;
+    let on_hand = fg
+        .get("quantity_on_hand")
+        .or_else(|| fg.get("qty_on_hand"))
+        .or_else(|| fg.get("quantity"))
+        .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+        .unwrap_or(0.0);
+    assert!(
+        on_hand + 0.001 >= qty as f64,
+        "FG-PHN-256-BLK on hand {on_hand} < pilot qty {qty}"
+    );
+    println!("✓ FG-PHN-256-BLK on hand ≈ {on_hand} (pilot {qty})");
+
+    // Soft gate: IMEI / serial registry
+    // When inventory.serials (or item tracking=serial) exists, assert count == on_hand.
+    let tracking = seed
+        .items
+        .iter()
+        .find(|i| i.code.starts_with("FG-PHN-"))
+        .and_then(|i| i.tracking.clone());
+    println!(
+        "· soft-gate: IMEI registry (tracking={tracking:?}) — unit serial API pending; \
+         would require {qty} IMEIs with Luhn check"
+    );
+
+    ctx.assert_trial_balance_ok("2026-02-28")
+        .await
+        .map_err(|e| e.to_string())?;
+    println!("✓ trial balance OK after phone pilot");
+
+    ctx.save_state().map_err(|e| e.to_string())?;
+    println!("✅ phone_factory_pilot_cycle OK — qty={qty} FG on hand");
     Ok(())
 }

@@ -394,7 +394,7 @@ pub fn expand_items(seed: &PhoneSeed) -> Vec<ExpandedItem> {
     out
 }
 
-fn expand_component_code(code: &str, parent_binds: &HashMap<String, String>, seed: &PhoneSeed) -> String {
+fn expand_component_code(code: &str, parent_binds: &HashMap<String, String>, _seed: &PhoneSeed) -> String {
     let mut c = code.to_string();
     for (axis, val) in parent_binds {
         c = c.replace(&format!("{{{axis}}}"), val);
