@@ -22,8 +22,6 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 const MANIFEST_RAW: &str = include_str!("../fixtures/product_lines/manifest.json");
-const CARGO_RAW: &str = include_str!("../fixtures/product_lines/cargo_mule.json");
-const PHONE_RAW: &str = include_str!("../fixtures/product_lines/chiefalry_phone.json");
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
@@ -88,16 +86,6 @@ fn manifest() -> &'static Manifest {
     M.get_or_init(|| serde_json::from_str(MANIFEST_RAW).expect("manifest.json"))
 }
 
-// fn raw_for(id: &str) -> &'static str {
-//     match id {
-//         "cargo_mule" => CARGO_RAW,
-//         "chiefalry_phone" | "phone" => PHONE_RAW,
-//         other => panic!(
-//             "unknown E2E_PRODUCT={other}; known: chiefalry_phone, cargo_mule"
-//         ),
-//     }
-// }
-
 fn raw_for(id: &str) -> String {
     let entry = manifest()
         .products
@@ -129,19 +117,6 @@ pub fn active_id() -> String {
     }
     manifest().default.clone()
 }
-
-// pub fn active() -> ProductLine {
-// 	let raw = raw_for(&id);
-// 	let mut line: ProductLine =
-// 	    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {id}: {e}"));
-// 	    
-    // let id = active_id();
-    // let mut line: ProductLine =
-        // serde_json::from_str(raw_for(&id)).unwrap_or_else(|e| panic!("parse {id}: {e}"));
-    // ensure meta.id matches selection
-//     line.meta.id = id;
-//     line
-// }
 
 pub fn active() -> ProductLine {
     let id = active_id();
@@ -299,8 +274,6 @@ pub fn load(id: &str) -> ProductLine {
 	let raw = raw_for(id);
 	let mut line: ProductLine =
 	    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {id}: {e}"));
-    // let mut line: ProductLine =
-    //     serde_json::from_str(raw_for(id)).unwrap_or_else(|e| panic!("parse {id}: {e}"));
     line.meta.id = id.to_string();
     line
 }
@@ -405,8 +378,9 @@ mod unit {
 
     #[test]
     fn cargo_demand_includes_motors() {
-        let line: ProductLine = serde_json::from_str(CARGO_RAW).unwrap();
+        let line = load("cargo_mule");
         let d = pilot_rm_demand(&line, 10.0);
+    
         // SA-PROP needs 2 motors per unit × 10 × 1.25 buffer
         let mtr = d.get("MTR-BLDC").copied().unwrap_or(0.0);
         assert!(mtr >= 20.0, "MTR-BLDC demand {mtr}");
