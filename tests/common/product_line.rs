@@ -130,15 +130,26 @@ pub fn active_id() -> String {
     manifest().default.clone()
 }
 
-pub fn active() -> ProductLine {
-	let raw = raw_for(&id);
-	let mut line: ProductLine =
-	    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {id}: {e}"));
-	    
+// pub fn active() -> ProductLine {
+// 	let raw = raw_for(&id);
+// 	let mut line: ProductLine =
+// 	    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {id}: {e}"));
+// 	    
     // let id = active_id();
     // let mut line: ProductLine =
         // serde_json::from_str(raw_for(&id)).unwrap_or_else(|e| panic!("parse {id}: {e}"));
     // ensure meta.id matches selection
+//     line.meta.id = id;
+//     line
+// }
+
+pub fn active() -> ProductLine {
+    let id = active_id();
+    let raw = raw_for(&id);
+
+    let mut line: ProductLine =
+        serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {id}: {e}"));
+
     line.meta.id = id;
     line
 }
