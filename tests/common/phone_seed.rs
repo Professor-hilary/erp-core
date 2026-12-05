@@ -1,16 +1,18 @@
-//! Chiefalry Phone factory seed: load JSON, expand variants, apply SCALE.
+//! Chiefalry Phone expanders (variants, SCALE) over the canonical product-line JSON.
 #![allow(dead_code)]
 //!
-//! SCALE is driven by env `E2E_SEED` (u64). When unset, a fixed demo scale of 0.10
-//! is used so CI is deterministic. When set, scale is drawn log-uniform in
-//! [scale.min, scale.max] from the seed file.
+//! Source of truth: `tests/fixtures/product_lines/chiefalry_phone.json`
+//! (shared with `product_line`). Legacy `phone_factory.json` is retired.
+//!
+//! SCALE: env `E2E_SEED` (u64). Unset → 0.10 (CI). Set → log-uniform in [min, max].
 
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const RAW: &str = include_str!("../fixtures/phone_factory.json");
+/// Canonical phone product definition (same file as product_line::PHONE_RAW).
+const RAW: &str = include_str!("../fixtures/product_lines/chiefalry_phone.json");
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PhoneSeed {
@@ -239,7 +241,7 @@ pub struct RuntimeScale {
 }
 
 fn parse_seed() -> PhoneSeed {
-    serde_json::from_str(RAW).expect("phone_factory.json must parse")
+    serde_json::from_str(RAW).expect("chiefalry_phone.json must parse")
 }
 
 pub fn seed() -> &'static PhoneSeed {

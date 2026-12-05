@@ -1,5 +1,8 @@
 //! Product-line fixtures: tests execute a production line, not a brand.
 //!
+//! `chiefalry_phone.json` is the only phone definition — `phone_seed` expands
+//! variants from the same file; do not reintroduce `phone_factory.json`.
+//!
 //! JSON under `tests/fixtures/product_lines/`:
 //!   manifest.json          — default + registry
 //!   chiefalry_phone.json   — primary product
