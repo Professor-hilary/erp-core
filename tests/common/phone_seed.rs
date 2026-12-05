@@ -6,10 +6,10 @@
 //!
 //! SCALE: env `E2E_SEED` (u64). Unset → 0.10 (CI). Set → log-uniform in [min, max].
 
-use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use serde::{Deserialize, Serialize};
 
 /// Canonical phone product definition (same file as product_line::PHONE_RAW).
 const RAW: &str = include_str!("../fixtures/product_lines/chiefalry_phone.json");
@@ -60,7 +60,7 @@ pub struct ScaleBase {
     pub headcount: f64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Variants {
     pub storage: HashMap<String, VariantAxis>,
     pub color: HashMap<String, VariantAxis>,
@@ -68,7 +68,7 @@ pub struct Variants {
     pub imei: Value,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct VariantAxis {
     pub label: String,
     pub mix: f64,
@@ -289,46 +289,57 @@ pub fn resolve_scale() -> RuntimeScale {
     }
 }
 
-fn axis_values(seed: &PhoneSeed, axis: &str) -> Vec<String> {
-    match axis {
-        "storage" => {
-            let mut k: Vec<_> = seed.variants.storage.keys().cloned().collect();
-            k.sort();
-            k
-        }
-        "color" => {
-            let mut k: Vec<_> = seed.variants.color.keys().cloned().collect();
-            k.sort();
-            k
-        }
-        _ => vec![],
-    }
-}
+// fn axis_values(seed: &PhoneSeed, axis: &str) -> Vec<String> {
+//     match axis {
+//         "storage" => {
+//             let mut k: Vec<_> = seed.variants.storage.keys().cloned().collect();
+//             k.sort();
+//             k
+//         }
+//         "color" => {
+//             let mut k: Vec<_> = seed.variants.color.keys().cloned().collect();
+//             k.sort();
+//             k
+//         }
+//         _ => vec![],
+//     }
+// }
 
 /// Expand a template code over the given axes (cartesian product).
-pub fn expand_code(code: &str, axes: &[String], seed: &PhoneSeed) -> Vec<(String, HashMap<String, String>)> {
-    let mut acc: Vec<(String, HashMap<String, String>)> = vec![(code.to_string(), HashMap::new())];
-    for axis in axes {
-        let vals = axis_values(seed, axis);
-        if vals.is_empty() {
-            continue;
-        }
-        let token = format!("{{{axis}}}");
-        let mut next = Vec::new();
-        for (c, binds) in acc {
-            if c.contains(&token) {
-                for v in &vals {
-                    let mut b = binds.clone();
-                    b.insert(axis.clone(), v.clone());
-                    next.push((c.replace(&token, v), b));
-                }
-            } else {
-                next.push((c, binds));
-            }
-        }
-        acc = next;
-    }
-    acc
+// pub fn expand_code(code: &str, axes: &[String], seed: &PhoneSeed) -> Vec<(String, HashMap<String, String>)> {
+//     let mut acc: Vec<(String, HashMap<String, String>)> = vec![(code.to_string(), HashMap::new())];
+//     for axis in axes {
+//         let vals = axis_values(seed, axis);
+//         if vals.is_empty() {
+//             continue;
+//         }
+//         let token = format!("{{{axis}}}");
+//         let mut next = Vec::new();
+//         for (c, binds) in acc {
+//             if c.contains(&token) {
+//                 for v in &vals {
+//                     let mut b = binds.clone();
+//                     b.insert(axis.clone(), v.clone());
+//                     next.push((c.replace(&token, v), b));
+//                 }
+//             } else {
+//                 next.push((c, binds));
+//             }
+//         }
+//         acc = next;
+//     }
+//     acc
+// }
+
+pub fn expand_code(
+    code: &str,
+    axes: &[String],
+    seed: &PhoneSeed,
+) -> Vec<(String, HashMap<String, String>)> {
+    let variants = serde_json::to_value(&seed.variants)
+        .expect("phone variants must serialize");
+
+    crate::common::product_line::expand_code(code, axes, &variants)
 }
 
 fn substitute_name(name: &str, binds: &HashMap<String, String>, seed: &PhoneSeed) -> String {

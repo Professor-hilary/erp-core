@@ -228,6 +228,58 @@ pub fn item_std_cost(line: &ProductLine, code: &str) -> Option<f64> {
     })
 }
 
+/// Values available on a variant axis, returned in deterministic order.
+pub fn variant_axis_values(variants: &Value, axis: &str) -> Vec<String> {
+    let mut values: Vec<String> = variants
+        .get(axis)
+        .and_then(Value::as_object)
+        .map(|entries| entries.keys().cloned().collect())
+        .unwrap_or_default();
+
+    values.sort();
+    values
+}
+
+/// Expand a template code over the Cartesian product of its variant axes.
+pub fn expand_code(
+    code: &str,
+    axes: &[String],
+    variants: &Value,
+) -> Vec<(String, HashMap<String, String>)> {
+    let mut expanded = vec![(code.to_string(), HashMap::new())];
+
+    for axis in axes {
+        let values = variant_axis_values(variants, axis);
+
+        if values.is_empty() {
+            continue;
+        }
+
+        let token = format!("{{{axis}}}");
+        let mut next = Vec::new();
+
+        for (current_code, bindings) in expanded {
+            if current_code.contains(&token) {
+                for value in &values {
+                    let mut next_bindings = bindings.clone();
+                    next_bindings.insert(axis.clone(), value.clone());
+
+                    next.push((
+                        current_code.replace(&token, value),
+                        next_bindings,
+                    ));
+                }
+            } else {
+                next.push((current_code, bindings));
+            }
+        }
+
+        expanded = next;
+    }
+
+    expanded
+}
+
 /// Topological-ish demand from pilot BOMs only (simple one-level expansion chain).
 pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
     let mut bom_map: HashMap<String, Vec<(String, f64, f64)>> = HashMap::new();
@@ -420,6 +472,40 @@ mod unit {
         // SA-PROP needs 2 motors per unit × 10 × 1.25 buffer
         let mtr = d.get("MTR-BLDC").copied().unwrap_or(0.0);
         assert!(mtr >= 20.0, "MTR-BLDC demand {mtr}");
+    }
+
+    #[test]
+    fn variant_expansion_generates_cartesian_product() {
+        let variants = serde_json::json!({
+            "storage": {
+                "128": {},
+                "256": {}
+            },
+            "color": {
+                "BLK": {},
+                "SLV": {}
+            }
+        });
+    
+        let axes = vec!["storage".to_string(), "color".to_string()];
+    
+        let expanded = expand_code(
+            "FG-PHN-{storage}-{color}",
+            &axes,
+            &variants,
+        );
+    
+        assert_eq!(expanded.len(), 4);
+    
+        let codes: Vec<String> = expanded
+            .into_iter()
+            .map(|(code, _)| code)
+            .collect();
+    
+        assert!(codes.contains(&"FG-PHN-128-BLK".to_string()));
+        assert!(codes.contains(&"FG-PHN-128-SLV".to_string()));
+        assert!(codes.contains(&"FG-PHN-256-BLK".to_string()));
+        assert!(codes.contains(&"FG-PHN-256-SLV".to_string()));
     }
 }
 
