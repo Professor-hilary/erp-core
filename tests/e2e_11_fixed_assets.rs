@@ -1,6 +1,6 @@
 mod common;
 
-use common::{E2eResult, TestContext, client::extract_uuid};
+use common::{E2eResult, TestContext, client::extract_uuid, company_seed};
 use serde_json::json;
 
 fn ok(status: reqwest::StatusCode) -> bool {
@@ -10,43 +10,44 @@ fn ok(status: reqwest::StatusCode) -> bool {
 #[tokio::test]
 async fn fixed_asset_lifecycle() -> E2eResult<()> {
     let ctx = TestContext::from_saved_state().await?;
+    let seed = company_seed::load();
+    assert!(
+        seed.fixed_assets.len() >= 2,
+        "company_seed.json needs ≥2 fixed_assets for lifecycle cert"
+    );
 
-    // ----- 1. Asset classes -----
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/fixedassets/asset/class/create",
-            json!({
-                "class_name": "Plant & Machinery",
-                "category_type": "PPE",
-                "description": "Production equipment"
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "create class machinery: {s} {body}");
-    let class_mach = extract_uuid(&body, &["data", "class_id"])
-        .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
-        .map_err(|e| e.to_string())?;
-    println!("✓ asset class machinery {class_mach}");
-
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/fixedassets/asset/class/create",
-            json!({
-                "class_name": "Vehicles",
-                "category_type": "PPE",
-                "description": "Logistics fleet"
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "create class vehicles: {s} {body}");
-    let class_veh = extract_uuid(&body, &["data", "class_id"])
-        .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
-        .map_err(|e| e.to_string())?;
-    println!("✓ asset class vehicles {class_veh}");
+    // ----- 1. Asset classes from company_seed.json -----
+    let mut class_by_name = std::collections::HashMap::<String, String>::new();
+    for cls in &seed.asset_classes {
+        let (s, body) = ctx
+            .client
+            .post(
+                "/api/fixedassets/asset/class/create",
+                json!({
+                    "class_name": cls.class_name,
+                    "category_type": cls.category_type,
+                    "description": cls.description
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        assert!(ok(s), "create class {}: {s} {body}", cls.class_name);
+        let id = extract_uuid(&body, &["data", "class_id"])
+            .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
+            .map_err(|e| e.to_string())?;
+        println!("✓ asset class {} {id}", cls.class_name);
+        class_by_name.insert(cls.class_name.clone(), id.to_string());
+    }
+    let class_mach = class_by_name
+        .values()
+        .next()
+        .cloned()
+        .ok_or("no asset class")?;
+    let class_veh = class_by_name
+        .get("Vehicles")
+        .cloned()
+        .or_else(|| class_by_name.values().nth(1).cloned())
+        .unwrap_or_else(|| class_mach.clone());
 
     let (s, body) = ctx
         .client
@@ -60,22 +61,22 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
     );
 
     // ----- 2. Direct asset (mixer) -----
-    let code_mixer = format!("FA-MIX-{}", chrono::Utc::now().timestamp_millis());
+    let code_mixer = format!("{}-{}", seed.fixed_assets[0].code_prefix, chrono::Utc::now().timestamp_millis());
     let (s, body) = ctx
         .client
         .post(
             "/api/fixedassets/asset/create",
             json!({
                 "asset_code": code_mixer,
-                "asset_name": "Industrial Mixer",
-                "description": "E2E production mixer",
+                "asset_name": seed.fixed_assets[0].name,
+                "description": seed.fixed_assets[0].description,
                 "class_id": class_mach,
-                "location": "Kampala Plant",
+                "location": seed.fixed_assets[0].location,
                 "acquisition_date": "2026-01-01",
-                "original_cost": "15000000",
+                "original_cost": seed.fixed_assets[0].original_cost.as_str(),
                 "is_capitalized": false,
-                "useful_life_years": 5,
-                "residual_value": "500000",
+                "useful_life_years": seed.fixed_assets[0].useful_life_years,
+                "residual_value": seed.fixed_assets[0].residual_value.as_str(),
                 "depreciation_method": "Straight_Line",
                 "depreciation_start_date": "2026-01-01",
                 "status": "In_Use"
@@ -87,7 +88,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
     let mixer_id = extract_uuid(&body, &["data", "asset_id"])
         .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
         .map_err(|e| e.to_string())?;
-    println!("✓ mixer {mixer_id}");
+    println!("✓ FA {} {mixer_id}", seed.fixed_assets[0].name);
 
     // ----- 3. Capitalize mixer -----
     let (s, body) = ctx
@@ -108,7 +109,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "capitalize mixer: {s} {body}");
-    println!("✓ mixer capitalized");
+    println!("✓ FA capitalized");
 
     // Capitalization must hit the GL (PPE cost), not only the FA register
     let (s, tb) = ctx
@@ -181,7 +182,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
                     "asset_name": "CargoMule Assembly Line",
                     "description": "Capitalized from CWIP",
                     "class_id": class_mach,
-                    "location": "Kampala Plant",
+                    "location": seed.fixed_assets[0].location,
                     "acquisition_date": "2026-01-20",
                     "original_cost": "25000000",
                     "is_capitalized": false,
@@ -229,16 +230,16 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         .post(
             "/api/fixedassets/asset/create",
             json!({
-                "asset_code": format!("FA-VAN-{}", chrono::Utc::now().timestamp_millis()),
-                "asset_name": "Delivery Van",
-                "description": "Last-mile van",
+                "asset_code": format!("{}-{}", seed.fixed_assets[1].code_prefix, chrono::Utc::now().timestamp_millis()),
+                "asset_name": seed.fixed_assets[1].name,
+                "description": seed.fixed_assets[1].description,
                 "class_id": class_veh,
                 "location": "Kampala Depot",
                 "acquisition_date": "2026-01-10",
-                "original_cost": "45000000",
+                "original_cost": seed.fixed_assets[1].original_cost.as_str(),
                 "is_capitalized": false,
                 "useful_life_years": 4,
-                "residual_value": "5000000",
+                "residual_value": seed.fixed_assets[1].residual_value.as_str(),
                 "depreciation_method": "Straight_Line",
                 "depreciation_start_date": "2026-01-10",
                 "status": "In_Use"
@@ -250,7 +251,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
     let van_id = extract_uuid(&body, &["data", "asset_id"])
         .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
         .map_err(|e| e.to_string())?;
-    println!("✓ van {van_id}");
+    println!("✓ FA {} {van_id}", seed.fixed_assets[1].name);
 
     let (s, body) = ctx
         .client

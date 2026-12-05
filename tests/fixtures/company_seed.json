@@ -1,0 +1,108 @@
+{
+  "meta": {
+    "description": "Company-level e2e seed (not product topology). Opex + FA lifecycle cert data.",
+    "currency": "UGX"
+  },
+  "operating_costs": [
+    {
+      "code": "540700",
+      "amount": "2500000",
+      "memo": "Factory electricity & lighting"
+    },
+    {
+      "code": "540200",
+      "amount": "800000",
+      "memo": "Factory utilities"
+    },
+    {
+      "code": "540600",
+      "amount": "1200000",
+      "memo": "Factory maintenance & repairs"
+    },
+    {
+      "code": "540100",
+      "amount": "1500000",
+      "memo": "Factory rent"
+    },
+    {
+      "code": "620500",
+      "amount": "450000",
+      "memo": "Telephone & internet"
+    },
+    {
+      "code": "620200",
+      "amount": "900000",
+      "memo": "Office rent"
+    },
+    {
+      "code": "620400",
+      "amount": "350000",
+      "memo": "Office supplies"
+    }
+  ],
+  "asset_classes": [
+    {
+      "class_name": "Plant & Machinery",
+      "category_type": "PPE",
+      "description": "Production equipment"
+    },
+    {
+      "class_name": "Vehicles",
+      "category_type": "PPE",
+      "description": "Logistics fleet"
+    }
+  ],
+  "fixed_assets": [
+    {
+      "code_prefix": "FA-SMT",
+      "name": "SMT production line",
+      "description": "Surface-mount line (Chiefalry Phone plant)",
+      "class_name": "Plant & Machinery",
+      "location": "Kampala Plant",
+      "acquisition_date": "2026-01-01",
+      "original_cost": "15000000",
+      "capitalized_amount": "17000000",
+      "capital_costs": [
+        {
+          "description": "Installation & commissioning",
+          "amount": "1500000"
+        },
+        {
+          "description": "Freight & insurance",
+          "amount": "500000"
+        }
+      ],
+      "useful_life_years": 5,
+      "residual_value": "500000",
+      "depreciation_method": "Straight_Line",
+      "depreciation_start_date": "2026-01-01",
+      "status": "In_Use",
+      "tb_ppe_code": "120103",
+      "expected_tb_min": 17000000
+    },
+    {
+      "code_prefix": "FA-VAN",
+      "name": "Plant logistics van",
+      "description": "Inbound/outbound logistics",
+      "class_name": "Vehicles",
+      "location": "Kampala Depot",
+      "acquisition_date": "2026-01-10",
+      "original_cost": "45000000",
+      "capitalized_amount": "45000000",
+      "capital_costs": [],
+      "useful_life_years": 4,
+      "residual_value": "5000000",
+      "depreciation_method": "Straight_Line",
+      "depreciation_start_date": "2026-01-10",
+      "status": "In_Use",
+      "tb_ppe_code": "120104",
+      "expected_tb_min": 45000000,
+      "dispose": true
+    }
+  ],
+  "cwip": {
+    "enabled": true,
+    "name": "Phone assembly cell CWIP",
+    "amount": "5000000"
+  }
+}

@@ -280,17 +280,13 @@ impl TestContext {
             .context("Bank/Cash missing")?;
         let date = NaiveDate::from_ymd_opt(2026, 1, 20).unwrap();
 
-        let items: &[(&str, &str, &str)] = &[
-            ("540700", "2500000", "Factory electricity & lighting"),
-            ("540200", "800000", "Factory utilities"),
-            ("540600", "1200000", "Factory maintenance & repairs"),
-            ("540100", "1500000", "Factory rent"),
-            ("620500", "450000", "Telephone & internet"),
-            ("620200", "900000", "Office rent"),
-            ("620400", "350000", "Office supplies"),
-        ];
+        // Company opex from tests/fixtures/company_seed.json — not hardcoded product brands.
+        let items = &crate::common::company_seed::load().operating_costs;
 
-        for (code, amount, memo) in items {
+        for line in items {
+            let code = line.code.as_str();
+            let amount = line.amount.as_str();
+            let memo = line.memo.as_str();
             let Some(exp) = self.account_uuid(code) else {
                 println!("⚠ skip opex {code} — not in COA");
                 continue;

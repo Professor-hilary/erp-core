@@ -1,22 +1,22 @@
-# JSON product-line for all product-coupled e2e tests
+# Company + statements cleanup (JSON)
 
-## Convention
-- **engine()** (`manifest.engine` = `cargo_mule`): e2e_03, e2e_07, e2e_08 — manufacturing engine certs
-- **active()** (`manifest.default` = `chiefalry_phone`): e2e_17, e2e_09 preference
+## Why statements looked "old"
+`e2e_14` ran **before** `e2e_17` phone pilot, so P&L was engine (cargo) OTC only.
 
-Both are JSON under `tests/fixtures/product_lines/`. No product topology in Rust.
-
-## Files
-- tests/common/product_line.rs  — engine(), purchasable_rms(), pilot_sa_codes()
-- tests/fixtures/product_lines/manifest.json — engine key
-- tests/e2e_03_inventory.rs
-- tests/e2e_07_procure_to_pay.rs
-- tests/e2e_08_manufacturing.rs
-- tests/common/fixtures.rs — deprecated product consts
+## Changes
+1. `tests/fixtures/company_seed.json` — opex + FA lifecycle (no brand in Rust)
+2. `tests/common/company_seed.rs` + mod
+3. `context::post_operating_costs` reads company_seed.json
+4. `e2e_11` FA names/costs from company_seed.json
+5. `e2e_09` sells **engine** primary FG from JSON (explicit)
+6. **`e2e_18_financial_statements.rs`** replaces e2e_14 (runs after e2e_17)
 
 ## Apply
 ```bash
 cd ~/Documents/Projects/Rust/erp-core
-tar xzf json_all_tests.tar.gz
+tar xzf json_company_cleanup.tar.gz
+rm -f tests/e2e_14_financial_statements.rs
 cargo test -- --nocapture
 ```
+
+Phone revenue + engine revenue both appear on final statements.
