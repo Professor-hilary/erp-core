@@ -342,30 +342,45 @@ pub fn expand_code(
     crate::common::product_line::expand_code(code, axes, &variants)
 }
 
-fn substitute_name(name: &str, binds: &HashMap<String, String>, seed: &PhoneSeed) -> String {
-    let mut out = name.to_string();
-    for (axis, key) in binds {
-        let token = format!("{{{axis}}}");
-        let label = match axis.as_str() {
-            "storage" => seed
-                .variants
-                .storage
-                .get(key)
-                .map(|v| v.label.as_str())
-                .unwrap_or(key),
-            "color" => seed
-                .variants
-                .color
-                .get(key)
-                .map(|v| v.label.as_str())
-                .unwrap_or(key),
-            _ => key,
-        };
-        out = out.replace(&token, label);
-        // also allow raw key replacement if template used the key form
-        out = out.replace(&format!("{{{axis}}}"), key);
-    }
-    out
+// fn substitute_name(name: &str, binds: &HashMap<String, String>, seed: &PhoneSeed) -> String {
+//     let mut out = name.to_string();
+//     for (axis, key) in binds {
+//         let token = format!("{{{axis}}}");
+//         let label = match axis.as_str() {
+//             "storage" => seed
+//                 .variants
+//                 .storage
+//                 .get(key)
+//                 .map(|v| v.label.as_str())
+//                 .unwrap_or(key),
+//             "color" => seed
+//                 .variants
+//                 .color
+//                 .get(key)
+//                 .map(|v| v.label.as_str())
+//                 .unwrap_or(key),
+//             _ => key,
+//         };
+//         out = out.replace(&token, label);
+//         // also allow raw key replacement if template used the key form
+//         out = out.replace(&format!("{{{axis}}}"), key);
+//     }
+//     out
+// }
+
+fn substitute_name(
+    name: &str,
+    binds: &HashMap<String, String>,
+    seed: &PhoneSeed,
+) -> String {
+    let variants = serde_json::to_value(&seed.variants)
+        .expect("phone variants must serialize");
+
+    crate::common::product_line::substitute_name(
+        name,
+        binds,
+        &variants,
+    )
 }
 
 fn resolve_std_cost(tmpl: &ItemTemplate, binds: &HashMap<String, String>) -> Option<f64> {

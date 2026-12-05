@@ -280,6 +280,30 @@ pub fn expand_code(
     expanded
 }
 
+/// Replace variant placeholders in a name using the labels defined in JSON.
+pub fn substitute_name(
+    name: &str,
+    bindings: &HashMap<String, String>,
+    variants: &Value,
+) -> String {
+    let mut result = name.to_string();
+
+    for (axis, key) in bindings {
+        let token = format!("{{{axis}}}");
+
+        let label = variants
+            .get(axis)
+            .and_then(|axis_values| axis_values.get(key))
+            .and_then(|variant| variant.get("label"))
+            .and_then(Value::as_str)
+            .unwrap_or(key);
+
+        result = result.replace(&token, label);
+    }
+
+    result
+}
+
 /// Topological-ish demand from pilot BOMs only (simple one-level expansion chain).
 pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
     let mut bom_map: HashMap<String, Vec<(String, f64, f64)>> = HashMap::new();
@@ -506,6 +530,35 @@ mod unit {
         assert!(codes.contains(&"FG-PHN-128-SLV".to_string()));
         assert!(codes.contains(&"FG-PHN-256-BLK".to_string()));
         assert!(codes.contains(&"FG-PHN-256-SLV".to_string()));
+    }
+
+    #[test]
+    fn variant_name_substitution_uses_json_labels() {
+        let variants = serde_json::json!({
+            "storage": {
+                "256": {
+                    "label": "256GB"
+                }
+            },
+            "color": {
+                "BLK": {
+                    "label": "Obsidian Black"
+                }
+            }
+        });
+    
+        let bindings = HashMap::from([
+            ("storage".to_string(), "256".to_string()),
+            ("color".to_string(), "BLK".to_string()),
+        ]);
+    
+        let name = substitute_name(
+            "Chiefalry Phone {storage} {color}",
+            &bindings,
+            &variants,
+        );
+    
+        assert_eq!(name, "Chiefalry Phone 256GB Obsidian Black");
     }
 }
 
