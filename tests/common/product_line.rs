@@ -90,6 +90,22 @@ pub struct RuntimeScale {
     pub headcount_total: u32,
 }
 
+#[derive(Debug, Clone)]
+pub struct ExpandedItem {
+    pub sku: String,
+    pub name: String,
+    pub item_type: String,
+    pub cat: String,
+    pub uom: String,
+    pub std_cost: Option<f64>,
+    pub vendor: Option<String>,
+    pub lead_days: Option<u32>,
+    pub moq: Option<u64>,
+    pub tracking: Option<String>,
+    pub storage: Option<String>,
+    pub color: Option<String>,
+}
+
 /// Minimal view every execution test needs (works for all product JSONs).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProductLine {
