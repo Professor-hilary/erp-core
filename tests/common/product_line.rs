@@ -88,14 +88,31 @@ fn manifest() -> &'static Manifest {
     M.get_or_init(|| serde_json::from_str(MANIFEST_RAW).expect("manifest.json"))
 }
 
-fn raw_for(id: &str) -> &'static str {
-    match id {
-        "cargo_mule" => CARGO_RAW,
-        "chiefalry_phone" | "phone" => PHONE_RAW,
-        other => panic!(
-            "unknown E2E_PRODUCT={other}; known: chiefalry_phone, cargo_mule"
-        ),
-    }
+// fn raw_for(id: &str) -> &'static str {
+//     match id {
+//         "cargo_mule" => CARGO_RAW,
+//         "chiefalry_phone" | "phone" => PHONE_RAW,
+//         other => panic!(
+//             "unknown E2E_PRODUCT={other}; known: chiefalry_phone, cargo_mule"
+//         ),
+//     }
+// }
+
+fn raw_for(id: &str) -> String {
+    let entry = manifest()
+        .products
+        .iter()
+        .find(|product| product.id == id)
+        .unwrap_or_else(|| {
+            panic!("unknown product id: {id}");
+        });
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/product_lines")
+        .join(&entry.file);
+
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read product fixture {}: {e}", path.display()))
 }
 
 /// Resolve product id: env `E2E_PRODUCT` → manifest.default.
@@ -114,9 +131,13 @@ pub fn active_id() -> String {
 }
 
 pub fn active() -> ProductLine {
-    let id = active_id();
-    let mut line: ProductLine =
-        serde_json::from_str(raw_for(&id)).unwrap_or_else(|e| panic!("parse {id}: {e}"));
+	let raw = raw_for(&id);
+	let mut line: ProductLine =
+	    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {id}: {e}"));
+	    
+    // let id = active_id();
+    // let mut line: ProductLine =
+        // serde_json::from_str(raw_for(&id)).unwrap_or_else(|e| panic!("parse {id}: {e}"));
     // ensure meta.id matches selection
     line.meta.id = id;
     line
@@ -264,8 +285,11 @@ pub fn engine_id() -> String {
 }
 
 pub fn load(id: &str) -> ProductLine {
-    let mut line: ProductLine =
-        serde_json::from_str(raw_for(id)).unwrap_or_else(|e| panic!("parse {id}: {e}"));
+	let raw = raw_for(id);
+	let mut line: ProductLine =
+	    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {id}: {e}"));
+    // let mut line: ProductLine =
+    //     serde_json::from_str(raw_for(id)).unwrap_or_else(|e| panic!("parse {id}: {e}"));
     line.meta.id = id.to_string();
     line
 }
@@ -361,7 +385,8 @@ mod unit {
 
     #[test]
     fn cargo_has_build_order() {
-        let line: ProductLine = serde_json::from_str(CARGO_RAW).unwrap();
+    	let line = load("cargo_mule");
+        // let line: ProductLine = serde_json::from_str(CARGO_RAW).unwrap();
         let p = pilot(&line);
         assert_eq!(p.primary_fg, "FG-CARGO-MULE");
         assert!(p.build_order.contains(&"SA-CTRL-CORE".into()));
