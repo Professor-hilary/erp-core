@@ -131,13 +131,14 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
             .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
             .unwrap_or(0.0)
     };
-    let row_code = |r: &serde_json::Value| {
+    let row_code = |r: &serde_json::Value| -> String {
         r["code"]
             .as_str()
             .or_else(|| r["account_code"].as_str())
             .unwrap_or("")
+            .to_string()
     };
-    let row_name = |r: &serde_json::Value| {
+    let row_name = |r: &serde_json::Value| -> String {
         r["name"]
             .as_str()
             .or_else(|| r["account_name"].as_str())
@@ -184,7 +185,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
                 .sum::<f64>();
         }
     }
-    let codes: Vec<&str> = rows.iter().map(|r| row_code(r)).filter(|c| !c.is_empty()).collect();
+    let codes: Vec<String> = rows.iter().map(|r| row_code(r)).filter(|c| !c.is_empty()).collect();
     assert!(
         mach_bal >= 16_500_000.0,
         "expected PPE/machinery ≥ 17m after capitalize, got {mach_bal};          matched={:?}; tb_n={}; codes={codes:?}",
