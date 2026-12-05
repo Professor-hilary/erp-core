@@ -56,6 +56,40 @@ pub struct ProductMeta {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScaleConfig {
+    #[serde(default)]
+    pub default: Option<f64>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub distribution: String,
+    #[serde(default)]
+    pub seed_env: Option<String>,
+    #[serde(default)]
+    pub log_seed_at_start: bool,
+    #[serde(default)]
+    pub base: Option<ScaleBase>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScaleBase {
+    #[serde(default)]
+    pub annual_units: Option<f64>,
+    #[serde(default)]
+    pub headcount: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RuntimeScale {
+    pub scale: f64,
+    pub seed: Option<u64>,
+    pub annual_units: u64,
+    pub headcount_total: u32,
+}
+
 /// Minimal view every execution test needs (works for all product JSONs).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProductLine {
@@ -79,6 +113,8 @@ pub struct ProductLine {
     /// Full document for product-specific expanders (e.g. phone variants).
     #[serde(flatten)]
     pub rest: HashMap<String, Value>,
+    #[serde(default)]
+    pub scale: Option<ScaleConfig>,
 }
 
 fn manifest() -> &'static Manifest {
@@ -384,5 +420,78 @@ mod unit {
         // SA-PROP needs 2 motors per unit × 10 × 1.25 buffer
         let mtr = d.get("MTR-BLDC").copied().unwrap_or(0.0);
         assert!(mtr >= 20.0, "MTR-BLDC demand {mtr}");
+    }
+}
+
+pub fn resolve_scale(line: &ProductLine) -> RuntimeScale {
+    let cfg = line
+        .scale
+        .as_ref()
+        .unwrap_or_else(|| panic!("product {} has no scale configuration", line.meta.id));
+
+    let (scale, seed_val) = match cfg.distribution.as_str() {
+        "log_uniform" => {
+            let seed_env = cfg.seed_env.as_deref().unwrap_or("E2E_SEED");
+
+            match std::env::var(seed_env) {
+                Ok(s) if !s.is_empty() => {
+                    let seed_u: u64 = s.parse().unwrap_or_else(|_| {
+                        use std::hash::{Hash, Hasher};
+                        let mut h = std::collections::hash_map::DefaultHasher::new();
+                        s.hash(&mut h);
+                        h.finish()
+                    });
+
+                    let min = cfg.min.expect("log_uniform scale requires min");
+                    let max = cfg.max.expect("log_uniform scale requires max");
+
+                    assert!(
+                        min > 0.0 && max >= min,
+                        "invalid log_uniform scale range: {min}..{max}"
+                    );
+
+                    let u = seed_u as f64 / u64::MAX as f64;
+                    let scale = (min.ln() + u * (max.ln() - min.ln())).exp();
+
+                    (scale, Some(seed_u))
+                }
+                _ => (cfg.default.unwrap_or(0.10), None),
+            }
+        }
+
+        "fixed" => (cfg.default.or(cfg.min).unwrap_or(1.0), None),
+
+        other => panic!(
+            "unsupported scale distribution '{other}' for product {}",
+            line.meta.id
+        ),
+    };
+
+    if cfg.log_seed_at_start {
+        match seed_val {
+            Some(s) => println!("✓ E2E_SEED={s} → SCALE={scale:.4}"),
+            None => println!("✓ E2E_SEED unset → SCALE={scale:.4}"),
+        }
+    }
+
+    let annual_units = cfg
+        .base
+        .as_ref()
+        .and_then(|b| b.annual_units)
+        .map(|v| (v * scale).round().max(1.0) as u64)
+        .unwrap_or(0);
+
+    let headcount_total = cfg
+        .base
+        .as_ref()
+        .and_then(|b| b.headcount)
+        .map(|v| ((v * scale).round() as u32).max(40))
+        .unwrap_or(0);
+
+    RuntimeScale {
+        scale,
+        seed: seed_val,
+        annual_units,
+        headcount_total,
     }
 }

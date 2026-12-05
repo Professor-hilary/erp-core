@@ -12,7 +12,7 @@ mod common;
 
 use common::phone_seed::{
     self, asset_account_for_cat, expand_boms, expand_items, expand_routings, item_type_api,
-    resolve_scale, scaled_equipment_count, scaled_headcount, scaled_monthly_overhead,
+    scaled_equipment_count, scaled_headcount, scaled_monthly_overhead,
 };
 use common::{
     E2eResult, TestContext, client::extract_uuid,
@@ -57,8 +57,11 @@ async fn resolve_item_uuids(ctx: &TestContext) -> E2eResult<HashMap<String, Stri
 /// Phase 1: catalog + partners + SCALE plan.
 #[tokio::test]
 async fn phone_factory_master_data() -> E2eResult<()> {
-    let scale = resolve_scale();
-    let seed = phone_seed::seed();
+	let line = product_line::active();
+	let scale = product_line::resolve_scale(&line);
+	let seed = phone_seed::seed();
+    // let scale = resolve_scale();
+    // let seed = phone_seed::seed();
 
     let ctx = match TestContext::from_saved_state().await {
         Ok(c) => c,
@@ -302,7 +305,8 @@ async fn phone_factory_master_data() -> E2eResult<()> {
 /// Phase 2: work centres, multi-level BOMs, routings, fixed-asset shells.
 #[tokio::test]
 async fn phone_factory_mfg_structure() -> E2eResult<()> {
-    let scale = resolve_scale();
+	let line = product_line::active();
+    let scale = product_line::resolve_scale(&line);
     let seed = phone_seed::seed();
 
     let ctx = TestContext::from_saved_state()
@@ -749,8 +753,12 @@ async fn manufacture_into_warehouse(
 /// - Landed cost (freight/duty) rolled into unit cost on receipt
 #[tokio::test]
 async fn phone_factory_pilot_cycle() -> E2eResult<()> {
-    let scale = resolve_scale();
-    let seed = phone_seed::seed();
+	let line = product_line::active();
+	let scale = product_line::resolve_scale(&line);
+	let seed = phone_seed::seed();
+	
+    // let scale = resolve_scale();
+    // let seed = phone_seed::seed();
     let qty = pilot_qty(scale.scale);
     let qty_s = qty.to_string();
 
