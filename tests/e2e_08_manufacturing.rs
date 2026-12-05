@@ -925,7 +925,7 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
     for rm in product_line::purchasable_rms(&product_line::engine()) {
         let row = rows
             .iter()
-            .find(|i| i["sku"].as_str() == Some(rm.sku))
+            .find(|i| i["sku"].as_str() == Some(rm.sku.as_str()))
             .ok_or_else(|| format!("sku {} missing", rm.sku))?;
         let stock_item_id = row["serial_id"]
             .as_i64()
@@ -2177,7 +2177,7 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
         let rows = inv["data"].as_array().cloned().unwrap_or_default();
         let mut bill_items = Vec::new();
         for rm in product_line::purchasable_rms(&product_line::engine()) {
-            let Some(row) = rows.iter().find(|i| i["sku"].as_str() == Some(rm.sku)) else {
+            let Some(row) = rows.iter().find(|i| i["sku"].as_str() == Some(rm.sku.as_str())) else {
                 continue;
             };
             let Some(stock_item_id) = row["serial_id"].as_i64() else {
@@ -2545,7 +2545,7 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
         let rows = inv["data"].as_array().cloned().unwrap_or_default();
         let mut bill_items = Vec::new();
         for rm in product_line::purchasable_rms(&product_line::engine()) {
-            let Some(row) = rows.iter().find(|i| i["sku"].as_str() == Some(rm.sku)) else {
+            let Some(row) = rows.iter().find(|i| i["sku"].as_str() == Some(rm.sku.as_str())) else {
                 continue;
             };
             let Some(stock_item_id) = row["serial_id"].as_i64() else {

@@ -534,10 +534,6 @@ pub const RMS: &[RmSpec] = &[
 #[allow(dead_code)]
 #[deprecated(note = "use product_line::primary_fg(&product_line::engine())")]
 pub const FG_CARGO_MULE: &str = "FG-CARGO-MULE";
-#[deprecated(note = "use product_line::pilot_sa_codes")]
-pub const SA_CTRL_CORE: &str = "SA-CTRL-CORE";
-#[deprecated(note = "use product_line::pilot_sa_codes")]
-pub const SA_PROP_GROUND: &str = "SA-PROP-GROUND";
 
 // ---------------------------------------------------------------------------
 #[allow(dead_code)]
