@@ -11,7 +11,7 @@
 mod common;
 
 use common::phone_seed::{
-    self, asset_account_for_cat, expand_boms, expand_items, expand_routings, item_type_api,
+    self, asset_account_for_cat, expand_boms, expand_routings, item_type_api,
     scaled_equipment_count, scaled_headcount, scaled_monthly_overhead,
 };
 use common::{
@@ -60,8 +60,6 @@ async fn phone_factory_master_data() -> E2eResult<()> {
 	let line = product_line::active();
 	let scale = product_line::resolve_scale(&line);
 	let seed = phone_seed::seed();
-    // let scale = resolve_scale();
-    // let seed = phone_seed::seed();
 
     let ctx = match TestContext::from_saved_state().await {
         Ok(c) => c,
@@ -214,7 +212,8 @@ async fn phone_factory_master_data() -> E2eResult<()> {
         seed.customers.len()
     );
 
-    let items = expand_items(seed);
+    // let items = expand_items(seed);
+    let items = product_line::expand_items(&line);
     let mut created = 0usize;
     let mut skipped = 0usize;
     for it in &items {
@@ -267,15 +266,27 @@ async fn phone_factory_master_data() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inventory: {s} {body}");
     let arr = body["data"].as_array().cloned().unwrap_or_default();
-    let fg_count = arr
+
+    let expected_fg: Vec<&str> = items
         .iter()
-        .filter(|i| i["sku"].as_str().map(|s| s.starts_with("FG-PHN-")).unwrap_or(false))
+        .filter(|item| item.item_type == "FG")
+        .map(|item| item.sku.as_str())
+        .collect();
+    
+    let listed_fg = arr
+        .iter()
+        .filter(|row| {
+            row["sku"]
+                .as_str()
+                .is_some_and(|sku| expected_fg.contains(&sku))
+        })
         .count();
+    
     assert!(
-        fg_count >= 12 || created >= 12,
-        "expected 12 FG-PHN-* SKUs, listed_fg={fg_count} created={created}"
+        listed_fg >= expected_fg.len(),
+        "expected {} product-line FG items, found {listed_fg}",
+        expected_fg.len()
     );
-    println!("✓ listed FG-PHN SKUs={fg_count}");
 
     let hc = scaled_headcount(seed, scale.scale);
     let hc_sum: u32 = hc.values().sum();
@@ -757,8 +768,13 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
 	let scale = product_line::resolve_scale(&line);
 	let seed = phone_seed::seed();
 	
-    // let scale = resolve_scale();
-    // let seed = phone_seed::seed();
+	let items = product_line::expand_items(&line);
+	// let boms = expand_boms(seed);
+	
+	// let line = product_line::active();
+	// let scale = product_line::resolve_scale(&line);
+	// let seed = phone_seed::seed();
+	
     let qty = pilot_qty(scale.scale);
     let qty_s = qty.to_string();
 
@@ -792,9 +808,9 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
 
     // ----- BOM-aware RM demand for the pilot build tree -----
     // e.g. SA-AUDIO-HAPTIC needs 3× RM-MIC-MEMS per unit → qty 5 needs ≥15 mics.
-    let items = expand_items(seed);
+    // let items = expand_items(seed);
     let boms = expand_boms(seed);
-    let line = product_line::active();
+    // let line = product_line::active();
     let build_skus = product_line::build_order(&line);
     let primary_fg = product_line::primary_fg(&line);
     println!(
@@ -963,15 +979,20 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
     // Soft gate: IMEI / serial registry
     // When inventory.serials (or item tracking=serial) exists, assert count == on_hand.
     let primary_fg = product_line::primary_fg(&product_line::active());
-    let tracking = seed
-        .items
+    // let tracking = seed
+    //     .items
+    //     .iter()
+    //     .find(|i| i.code == primary_fg || i.code.starts_with("FG-PHN-"))
+    //     .and_then(|i| i.tracking.clone());
+    let tracking = items
         .iter()
-        .find(|i| i.code == primary_fg || i.code.starts_with("FG-PHN-"))
-        .and_then(|i| i.tracking.clone());
+        .find(|item| item.sku == primary_fg)
+        .and_then(|item| item.tracking.clone());
     println!(
         "· soft-gate: IMEI registry (tracking={tracking:?}) — unit serial API pending; \
          would require {qty} IMEIs with Luhn check"
     );
+
 
     ctx.assert_trial_balance_ok("2026-02-28")
         .await

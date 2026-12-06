@@ -200,24 +200,6 @@ pub struct OverheadSpec {
     pub scale_exponent: f64,
 }
 
-/// One concrete item after variant expansion.
-#[derive(Debug, Clone)]
-pub struct ExpandedItem {
-    pub sku: String,
-    pub name: String,
-    pub item_type: String,
-    pub cat: String,
-    pub uom: String,
-    pub std_cost: Option<f64>,
-    pub vendor: Option<String>,
-    pub lead_days: Option<u32>,
-    pub moq: Option<u64>,
-    pub tracking: Option<String>,
-    /// Storage key if this SKU is storage-specific (e.g. "256").
-    pub storage: Option<String>,
-    pub color: Option<String>,
-}
-
 #[derive(Debug, Clone)]
 pub struct ExpandedBom {
     pub output_sku: String,
@@ -289,48 +271,6 @@ pub fn resolve_scale() -> RuntimeScale {
     }
 }
 
-// fn axis_values(seed: &PhoneSeed, axis: &str) -> Vec<String> {
-//     match axis {
-//         "storage" => {
-//             let mut k: Vec<_> = seed.variants.storage.keys().cloned().collect();
-//             k.sort();
-//             k
-//         }
-//         "color" => {
-//             let mut k: Vec<_> = seed.variants.color.keys().cloned().collect();
-//             k.sort();
-//             k
-//         }
-//         _ => vec![],
-//     }
-// }
-
-/// Expand a template code over the given axes (cartesian product).
-// pub fn expand_code(code: &str, axes: &[String], seed: &PhoneSeed) -> Vec<(String, HashMap<String, String>)> {
-//     let mut acc: Vec<(String, HashMap<String, String>)> = vec![(code.to_string(), HashMap::new())];
-//     for axis in axes {
-//         let vals = axis_values(seed, axis);
-//         if vals.is_empty() {
-//             continue;
-//         }
-//         let token = format!("{{{axis}}}");
-//         let mut next = Vec::new();
-//         for (c, binds) in acc {
-//             if c.contains(&token) {
-//                 for v in &vals {
-//                     let mut b = binds.clone();
-//                     b.insert(axis.clone(), v.clone());
-//                     next.push((c.replace(&token, v), b));
-//                 }
-//             } else {
-//                 next.push((c, binds));
-//             }
-//         }
-//         acc = next;
-//     }
-//     acc
-// }
-
 pub fn expand_code(
     code: &str,
     axes: &[String],
@@ -341,161 +281,6 @@ pub fn expand_code(
 
     crate::common::product_line::expand_code(code, axes, &variants)
 }
-
-// fn substitute_name(name: &str, binds: &HashMap<String, String>, seed: &PhoneSeed) -> String {
-//     let mut out = name.to_string();
-//     for (axis, key) in binds {
-//         let token = format!("{{{axis}}}");
-//         let label = match axis.as_str() {
-//             "storage" => seed
-//                 .variants
-//                 .storage
-//                 .get(key)
-//                 .map(|v| v.label.as_str())
-//                 .unwrap_or(key),
-//             "color" => seed
-//                 .variants
-//                 .color
-//                 .get(key)
-//                 .map(|v| v.label.as_str())
-//                 .unwrap_or(key),
-//             _ => key,
-//         };
-//         out = out.replace(&token, label);
-//         // also allow raw key replacement if template used the key form
-//         out = out.replace(&format!("{{{axis}}}"), key);
-//     }
-//     out
-// }
-
-fn substitute_name(
-    name: &str,
-    binds: &HashMap<String, String>,
-    seed: &PhoneSeed,
-) -> String {
-    let variants = serde_json::to_value(&seed.variants)
-        .expect("phone variants must serialize");
-
-    crate::common::product_line::substitute_name(
-        name,
-        binds,
-        &variants,
-    )
-}
-
-fn resolve_std_cost(tmpl: &ItemTemplate, binds: &HashMap<String, String>) -> Option<f64> {
-    if let Some(by) = &tmpl.std_cost_by {
-        if let Some(st) = binds.get("storage") {
-            if let Some(c) = by.get(st) {
-                return Some(*c);
-            }
-        }
-    }
-    match &tmpl.std_cost {
-        Some(Value::Number(n)) => n.as_f64(),
-        Some(Value::String(s)) if s == "rollup" => None,
-        _ => None,
-    }
-}
-
-fn resolve_item_std_cost(
-    item: &Value,
-    bindings: &HashMap<String, String>,
-) -> Option<f64> {
-    if let Some(cost_by) = item.get("std_cost_by").and_then(Value::as_object) {
-        for (axis, key) in bindings {
-            if let Some(cost) = cost_by.get(key).and_then(Value::as_f64) {
-                return Some(cost);
-            }
-
-            // Keep the lookup axis-aware if multiple axes are introduced.
-            let _ = axis;
-        }
-    }
-
-    match item.get("std_cost")? {
-        Value::Number(number) => number.as_f64(),
-        Value::String(value) if value != "rollup" => value.parse().ok(),
-        _ => None,
-    }
-}
-
-pub fn expand_items(seed: &PhoneSeed) -> Vec<ExpandedItem> {
-    let mut out = Vec::new();
-    for tmpl in &seed.items {
-        let axes = tmpl.expand.clone().unwrap_or_default();
-        for (sku, binds) in expand_code(&tmpl.code, &axes, seed) {
-            out.push(ExpandedItem {
-                sku,
-                name: substitute_name(&tmpl.name, &binds, seed),
-                item_type: tmpl.item_type.clone(),
-                cat: tmpl.cat.clone(),
-                uom: tmpl.uom.clone(),
-                std_cost: resolve_std_cost(tmpl, &binds),
-                vendor: tmpl.vendor.clone(),
-                lead_days: tmpl.lead_days,
-                moq: tmpl.moq,
-                tracking: tmpl.tracking.clone(),
-                storage: binds.get("storage").cloned(),
-                color: binds.get("color").cloned(),
-            });
-        }
-    }
-    out
-}
-
-/// Expand product-line item templates into concrete inventory items.
-// pub fn expand_items(line: &ProductLine) -> Vec<ExpandedItem> {
-//     let variants = line.rest.get("variants").unwrap_or(&Value::Null);
-//     let mut expanded = Vec::new();
-// 
-//     for item in &line.items {
-//         let code = item["code"]
-//             .as_str()
-//             .or_else(|| item["sku"].as_str())
-//             .unwrap_or_else(|| panic!("product {} has an item without code", line.meta.id));
-// 
-//         let name = item["name"].as_str().unwrap_or(code);
-// 
-//         let axes: Vec<String> = item["expand"]
-//             .as_array()
-//             .map(|values| {
-//                 values
-//                     .iter()
-//                     .filter_map(Value::as_str)
-//                     .map(str::to_string)
-//                     .collect()
-//             })
-//             .unwrap_or_default();
-// 
-//         for (sku, bindings) in expand_code(code, &axes, variants) {
-//             expanded.push(ExpandedItem {
-//                 sku,
-//                 name: substitute_name(name, &bindings, variants),
-//                 item_type: item["type"]
-//                     .as_str()
-//                     .or_else(|| item["item_type"].as_str())
-//                     .unwrap_or("RM")
-//                     .to_string(),
-//                 cat: item["cat"].as_str().unwrap_or("").to_string(),
-//                 uom: item["uom"]
-//                     .as_str()
-//                     .or_else(|| item["unit"].as_str())
-//                     .unwrap_or("pc")
-//                     .to_string(),
-//                 std_cost: resolve_item_std_cost(item, &bindings),
-//                 vendor: item["vendor"].as_str().map(str::to_string),
-//                 lead_days: item["lead_days"].as_u64().map(|v| v as u32),
-//                 moq: item["moq"].as_u64(),
-//                 tracking: item["tracking"].as_str().map(str::to_string),
-//                 storage: bindings.get("storage").cloned(),
-//                 color: bindings.get("color").cloned(),
-//             });
-//         }
-//     }
-// 
-//     expanded
-// }
 
 fn expand_component_code(code: &str, parent_binds: &HashMap<String, String>, _seed: &PhoneSeed) -> String {
     let mut c = code.to_string();
@@ -597,8 +382,11 @@ mod unit {
 
     #[test]
     fn expands_to_expected_counts() {
+    	let line = crate::common::product_line::load("chiefalry_phone");
+    	let items = crate::common::product_line::expand_items(&line);
+    	
         let s = seed();
-        let items = expand_items(s);
+        // let items = expand_items(s);
         let boms = expand_boms(s);
         let rts = expand_routings(s);
         // 12 FG + 12 phone units + 3 mainboards + 4 enclosures + shared RMs/SAs...
@@ -608,30 +396,4 @@ mod unit {
         let fgs: Vec<_> = items.iter().filter(|i| i.item_type == "FG").collect();
         assert_eq!(fgs.len(), 12, "3 storage × 4 colour");
     }
-
-    // #[test]
-    // fn phone_items_expand_from_product_line_json() {
-    //     let line = load("chiefalry_phone");
-    //     let items = expand_items(&line);
-    // 
-    //     let fgs: Vec<_> = items
-    //         .iter()
-    //         .filter(|item| item.item_type == "FG")
-    //         .collect();
-    // 
-    //     assert_eq!(fgs.len(), 12);
-    // 
-    //     assert!(fgs.iter().any(|item| {
-    //         item.sku == "FG-PHN-256-BLK"
-    //             && item.name.contains("256GB")
-    //             && item.name.contains("Obsidian Black")
-    //     }));
-    // 
-    //     let nand = items
-    //         .iter()
-    //         .find(|item| item.sku == "RM-NAND-256")
-    //         .expect("256GB NAND item");
-    // 
-    //     assert_eq!(nand.std_cost, Some(24.0));
-    // }
 }
