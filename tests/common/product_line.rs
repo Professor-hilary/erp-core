@@ -90,22 +90,6 @@ pub struct RuntimeScale {
     pub headcount_total: u32,
 }
 
-// #[derive(Debug, Clone)]
-// pub struct ExpandedItem {
-//     pub sku: String,
-//     pub name: String,
-//     pub item_type: String,
-//     pub cat: String,
-//     pub uom: String,
-//     pub std_cost: Option<f64>,
-//     pub vendor: Option<String>,
-//     pub lead_days: Option<u32>,
-//     pub moq: Option<u64>,
-//     pub tracking: Option<String>,
-//     pub storage: Option<String>,
-//     pub color: Option<String>,
-// }
-
 /// Minimal view every execution test needs (works for all product JSONs).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProductLine {
@@ -337,6 +321,35 @@ pub struct ExpandedItem {
     pub color: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ExpandedBomLine {
+    pub component_sku: String,
+    pub quantity_per: f64,
+    pub scrap_pct: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExpandedBom {
+    pub output_sku: String,
+    pub qty: f64,
+    pub lines: Vec<ExpandedBomLine>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExpandedRouting {
+    pub item_sku: String,
+    pub ops: Vec<Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExpandedWorkCenter {
+    pub code: String,
+    pub name: String,
+    pub department: Option<String>,
+    pub labor_rate_hr: Option<f64>,
+    pub overhead_rate_hr: Option<f64>,
+}
+
 fn resolve_item_std_cost(
     item: &Value,
     bindings: &HashMap<String, String>,
@@ -409,53 +422,240 @@ pub fn expand_items(line: &ProductLine) -> Vec<ExpandedItem> {
     expanded
 }
 
-/// Topological-ish demand from pilot BOMs only (simple one-level expansion chain).
-pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
-    let mut bom_map: HashMap<String, Vec<(String, f64, f64)>> = HashMap::new();
-    for b in &line.boms {
-        let out = b["output"]
-            .as_str()
-            .or_else(|| b["output_sku"].as_str())
-            .unwrap_or("")
-            .to_string();
-        if out.is_empty() {
-            continue;
-        }
-        let mut lines = Vec::new();
-        if let Some(arr) = b["lines"].as_array() {
-            for ln in arr {
-                let comp = ln["component"]
-                    .as_str()
-                    .or_else(|| ln["component_sku"].as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let q = ln["qty"].as_f64().or_else(|| ln["quantity_per"].as_f64()).unwrap_or(1.0);
-                let scrap = ln["scrap_pct"].as_f64().unwrap_or(0.0);
-                if !comp.is_empty() {
-                    lines.push((comp, q, scrap));
-                }
-            }
-        }
-        bom_map.insert(out, lines);
+fn substitute_bindings(
+    code: &str,
+    bindings: &HashMap<String, String>,
+) -> String {
+    let mut result = code.to_string();
+
+    for (axis, value) in bindings {
+        result = result.replace(&format!("{{{axis}}}"), value);
     }
+
+    result
+}
+
+pub fn expand_boms(line: &ProductLine) -> Vec<ExpandedBom> {
+    let variants = line.rest.get("variants").unwrap_or(&Value::Null);
+    let mut expanded = Vec::new();
+
+    for bom in &line.boms {
+        let output = bom["output"]
+            .as_str()
+            .or_else(|| bom["output_sku"].as_str())
+            .expect("BOM template missing output");
+
+        let axes: Vec<String> = bom["expand"]
+            .as_array()
+            .map(|values| {
+                values.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let qty = bom["qty"].as_f64().unwrap_or(1.0);
+
+        for (output_sku, bindings) in expand_code(output, &axes, variants) {
+            let mut lines = Vec::new();
+
+            for raw in bom["lines"].as_array().into_iter().flatten() {
+                let (component, quantity, scrap_pct) =
+                    if let Some(values) = raw.as_array() {
+                        (
+                            values.first().and_then(Value::as_str),
+                            values.get(1).and_then(Value::as_f64),
+                            values.get(2).and_then(Value::as_f64).unwrap_or(0.0),
+                        )
+                    } else {
+                        (
+                            raw["component"]
+                                .as_str()
+                                .or_else(|| raw["component_sku"].as_str()),
+                            raw["qty"]
+                                .as_f64()
+                                .or_else(|| raw["quantity_per"].as_f64()),
+                            raw["scrap_pct"].as_f64().unwrap_or(0.0),
+                        )
+                    };
+
+                let component = component.expect("BOM component missing SKU");
+                let quantity = quantity.unwrap_or(1.0);
+
+                lines.push(ExpandedBomLine {
+                    component_sku: substitute_bindings(component, &bindings),
+                    quantity_per: quantity,
+                    scrap_pct,
+                });
+            }
+
+            expanded.push(ExpandedBom {
+                output_sku,
+                qty,
+                lines,
+            });
+        }
+    }
+
+    expanded
+}
+
+pub fn expand_routings(line: &ProductLine) -> Vec<ExpandedRouting> {
+    let variants = line.rest.get("variants").unwrap_or(&Value::Null);
+    let mut expanded = Vec::new();
+
+    for routing in &line.routings {
+        let Some(item) = routing["item"].as_str() else {
+            continue;
+        };
+
+        let axes: Vec<String> = routing["expand"]
+            .as_array()
+            .map(|values| {
+                values.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let ops = routing["ops"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+
+        for (item_sku, _) in expand_code(item, &axes, variants) {
+            expanded.push(ExpandedRouting {
+                item_sku,
+                ops: ops.clone(),
+            });
+        }
+    }
+
+    expanded
+}
+
+pub fn expand_work_centers(line: &ProductLine) -> Vec<ExpandedWorkCenter> {
+    line.work_centers
+        .iter()
+        .filter_map(|wc| {
+            let code = wc["code"].as_str()?.to_string();
+
+            Some(ExpandedWorkCenter {
+                code,
+                name: wc["name"].as_str().unwrap_or("").to_string(),
+                department: wc["dept"]
+                    .as_str()
+                    .or_else(|| wc["department"].as_str())
+                    .map(str::to_string),
+                labor_rate_hr: wc["labour_rate_hr"]
+                    .as_f64()
+                    .or_else(|| wc["labor_rate_hr"].as_f64()),
+                overhead_rate_hr: wc["overhead_rate_hr"].as_f64(),
+            })
+        })
+        .collect()
+}
+
+/// Topological-ish demand from pilot BOMs only (simple one-level expansion chain).
+// pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
+//     let mut bom_map: HashMap<String, Vec<(String, f64, f64)>> = HashMap::new();
+//     for b in &line.boms {
+//         let out = b["output"]
+//             .as_str()
+//             .or_else(|| b["output_sku"].as_str())
+//             .unwrap_or("")
+//             .to_string();
+//         if out.is_empty() {
+//             continue;
+//         }
+//         let mut lines = Vec::new();
+//         if let Some(arr) = b["lines"].as_array() {
+//             for ln in arr {
+//                 let comp = ln["component"]
+//                     .as_str()
+//                     .or_else(|| ln["component_sku"].as_str())
+//                     .unwrap_or("")
+//                     .to_string();
+//                 let q = ln["qty"].as_f64().or_else(|| ln["quantity_per"].as_f64()).unwrap_or(1.0);
+//                 let scrap = ln["scrap_pct"].as_f64().unwrap_or(0.0);
+//                 if !comp.is_empty() {
+//                     lines.push((comp, q, scrap));
+//                 }
+//             }
+//         }
+//         bom_map.insert(out, lines);
+//     }
+// 
+//     fn acc(
+//         sku: &str,
+//         need: f64,
+//         bom_map: &HashMap<String, Vec<(String, f64, f64)>>,
+//         demand: &mut HashMap<String, f64>,
+//         depth: usize,
+//     ) {
+//         if depth > 10 {
+//             return;
+//         }
+//         if let Some(lines) = bom_map.get(sku) {
+//             for (comp, q, scrap) in lines {
+//                 let child = need * q * (1.0 + scrap / 100.0);
+//                 if bom_map.contains_key(comp) {
+//                     acc(comp, child, bom_map, demand, depth + 1);
+//                 } else {
+//                     *demand.entry(comp.clone()).or_insert(0.0) += child;
+//                 }
+//             }
+//         } else {
+//             *demand.entry(sku.to_string()).or_insert(0.0) += need;
+//         }
+//     }
+// 
+//     let mut demand = HashMap::new();
+//     for sku in build_order(line) {
+//         acc(&sku, qty, &bom_map, &mut demand, 0);
+//     }
+//     for v in demand.values_mut() {
+//         *v *= 1.25;
+//     }
+//     demand
+// }
+
+pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
+    let bom_map: HashMap<String, ExpandedBom> = expand_boms(line)
+        .into_iter()
+        .map(|bom| (bom.output_sku.clone(), bom))
+        .collect();
 
     fn acc(
         sku: &str,
         need: f64,
-        bom_map: &HashMap<String, Vec<(String, f64, f64)>>,
+        bom_map: &HashMap<String, ExpandedBom>,
         demand: &mut HashMap<String, f64>,
         depth: usize,
     ) {
         if depth > 10 {
             return;
         }
-        if let Some(lines) = bom_map.get(sku) {
-            for (comp, q, scrap) in lines {
-                let child = need * q * (1.0 + scrap / 100.0);
-                if bom_map.contains_key(comp) {
-                    acc(comp, child, bom_map, demand, depth + 1);
+
+        if let Some(bom) = bom_map.get(sku) {
+            for component in &bom.lines {
+                let child = need
+                    * component.quantity_per
+                    * (1.0 + component.scrap_pct / 100.0);
+
+                if bom_map.contains_key(&component.component_sku) {
+                    acc(
+                        &component.component_sku,
+                        child,
+                        bom_map,
+                        demand,
+                        depth + 1,
+                    );
                 } else {
-                    *demand.entry(comp.clone()).or_insert(0.0) += child;
+                    *demand.entry(component.component_sku.clone())
+                        .or_insert(0.0) += child;
                 }
             }
         } else {
@@ -464,15 +664,17 @@ pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
     }
 
     let mut demand = HashMap::new();
+
     for sku in build_order(line) {
         acc(&sku, qty, &bom_map, &mut demand, 0);
     }
-    for v in demand.values_mut() {
-        *v *= 1.25;
+
+    for value in demand.values_mut() {
+        *value *= 1.25;
     }
+
     demand
 }
-
 
 /// Engine-cert product line (manifest.engine, default cargo_mule).
 /// Small BOM for labour/OH/scrap certs — still JSON, not Rust constants.
@@ -690,6 +892,65 @@ mod unit {
             .expect("256GB NAND item");
     
         assert_eq!(nand.std_cost, Some(24.0));
+    }
+
+    #[test]
+    fn phone_boms_expand_variant_templates() {
+        let line = load("chiefalry_phone");
+        let boms = expand_boms(&line);
+    
+        assert!(boms.iter().any(|bom| {
+            bom.output_sku == "FG-PHN-256-BLK"
+        }));
+    
+        let fg = boms.iter()
+            .find(|bom| bom.output_sku == "FG-PHN-256-BLK")
+            .expect("phone FG BOM");
+    
+        assert!(fg.lines.iter().any(|component| {
+            component.component_sku == "SA-PHONE-UNIT-256-BLK"
+        }));
+    }
+    
+    #[test]
+    fn cargo_boms_expand_object_lines() {
+        let line = load("cargo_mule");
+        let boms = expand_boms(&line);
+    
+        let propulsion = boms.iter()
+            .find(|bom| bom.output_sku == "SA-PROP-GROUND")
+            .expect("propulsion BOM");
+    
+        assert!(propulsion.lines.iter().any(|component| {
+            component.component_sku == "MTR-BLDC"
+                && component.quantity_per == 2.0
+        }));
+    }
+    
+    #[test]
+    fn phone_routings_expand_and_skip_notes() {
+        let line = load("chiefalry_phone");
+        let routings = expand_routings(&line);
+    
+        assert!(routings.iter().any(|routing| {
+            routing.item_sku == "FG-PHN-256-BLK"
+        }));
+    
+        assert!(routings.iter().all(|routing| {
+            !routing.item_sku.contains('{')
+        }));
+    }
+    
+    #[test]
+    fn both_product_lines_expand_work_centers() {
+        let phone = expand_work_centers(&load("chiefalry_phone"));
+        let cargo = expand_work_centers(&load("cargo_mule"));
+    
+        assert!(phone.len() >= 10);
+        assert_eq!(cargo.len(), 2);
+    
+        assert!(phone.iter().all(|wc| wc.labor_rate_hr.is_some()));
+        assert!(cargo.iter().all(|wc| wc.labor_rate_hr.is_some()));
     }
 }
 

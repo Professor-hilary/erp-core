@@ -11,7 +11,7 @@
 mod common;
 
 use common::phone_seed::{
-    self, asset_account_for_cat, expand_boms, expand_routings, item_type_api,
+    self, asset_account_for_cat, item_type_api,
     scaled_equipment_count, scaled_headcount, scaled_monthly_overhead,
 };
 use common::{
@@ -334,8 +334,10 @@ async fn phone_factory_mfg_structure() -> E2eResult<()> {
         "no FG-PHN items — run phone_factory_master_data first"
     );
 
+	let work_centers = product_line::expand_work_centers(&line);
     let mut wc_ok = 0usize;
-    for wc in &seed.work_centers {
+	
+	for wc in &work_centers {
         let (s, body) = ctx
             .client
             .post(
@@ -343,9 +345,9 @@ async fn phone_factory_mfg_structure() -> E2eResult<()> {
                 json!({
                     "code": wc.code,
                     "name": wc.name,
-                    "labor_rate": format!("{:.4}", wc.labour_rate_hr),
+                    "labor_rate": format!("{:.4}", wc.labor_rate_hr.unwrap_or(0.0)),
                     "allocation_base": "DirectLaborHours",
-                    "department_code": wc.dept
+                    "department_code": wc.department.as_deref().unwrap_or("")
                 }),
             )
             .await
@@ -357,9 +359,10 @@ async fn phone_factory_mfg_structure() -> E2eResult<()> {
         }
     }
     println!("✓ work centres {wc_ok}/{}", seed.work_centers.len());
-    assert!(wc_ok >= 10, "expected most work centres created, got {wc_ok}");
+    assert!(wc_ok == seed.work_centers.len(), "expected most work centres created, got {wc_ok}");
 
-    let boms = expand_boms(seed);
+    // let boms = expand_boms(seed);
+    let boms = product_line::expand_boms(&line);
     let mut bom_uuid_by_output: HashMap<String, String> = HashMap::new();
     let mut bom_ok = 0usize;
     let mut bom_fail = 0usize;
@@ -374,7 +377,12 @@ async fn phone_factory_mfg_structure() -> E2eResult<()> {
         let mut lines = Vec::new();
         let mut line_no = 1i32;
         let mut missing_comp = false;
-        for (comp_sku, qty, scrap_pct) in &bom.lines {
+        // for (comp_sku, qty, scrap_pct) in &bom.lines {
+        for component in &bom.lines {
+            let comp_sku = &component.component_sku;
+            let qty = component.quantity_per;
+            let scrap_pct = component.scrap_pct;
+            
             let Some(comp_uuid) = sku_uuid.get(comp_sku) else {
                 println!("· BOM {} missing component {}", bom.output_sku, comp_sku);
                 missing_comp = true;
@@ -443,7 +451,8 @@ async fn phone_factory_mfg_structure() -> E2eResult<()> {
         "expected a solid BOM tree, got ok={bom_ok} fail={bom_fail}"
     );
 
-    let routings = expand_routings(seed);
+    // let routings = expand_routings(seed);
+    let routings = product_line::expand_routings(&line);
     let mut rt_ok = 0usize;
     let mut rt_fail = 0usize;
     for rt in &routings {
@@ -809,7 +818,8 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
     // ----- BOM-aware RM demand for the pilot build tree -----
     // e.g. SA-AUDIO-HAPTIC needs 3× RM-MIC-MEMS per unit → qty 5 needs ≥15 mics.
     // let items = expand_items(seed);
-    let boms = expand_boms(seed);
+    
+    let boms = product_line::expand_boms(&line);
     // let line = product_line::active();
     let build_skus = product_line::build_order(&line);
     let primary_fg = product_line::primary_fg(&line);
