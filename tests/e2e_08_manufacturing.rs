@@ -1287,8 +1287,8 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
     assert!(ok(s), "list inv: {s}");
     // let fg = find_item(&inv, "FG-CARGO-MULE")
     //     .map_err(|e| format!("{e} — run manufacturing_flow first"))?;
-    let fg_sku = selected_fg()?;
-    let fg = find_item(&inv, &fg_sku);
+    let fg_sku = selected_fg();
+    let fg = find_item(&inv, &fg_sku)?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
 
     let order_no = format!("PO-LAB-{}", chrono::Utc::now().timestamp_millis());
@@ -1519,8 +1519,8 @@ async fn manufacturing_labour_std_only_no_false_actual() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inv: {s}");
     // let fg = find_item(&inv, "FG-CARGO-MULE").map_err(|e| e.to_string())?;
-    let fg_sku = selected_fg()?;
-    let fg = find_item(&inv, &fg_sku);
+    let fg_sku = selected_fg();
+    let fg = find_item(&inv, &fg_sku)?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
 
     let order_no = format!("PO-STD-{}", chrono::Utc::now().timestamp_millis());
@@ -1611,8 +1611,8 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inv: {s}");
     // let fg = find_item(&inv, "FG-CARGO-MULE").map_err(|e| e.to_string())?;
-    let fg_sku = selected_fg()?;
-    let fg = find_item(&inv, &fg_sku);
+    let fg_sku = selected_fg();
+    let fg = find_item(&inv, &fg_sku)?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
 
     let order_no = format!("PO-STD-ACT-{}", chrono::Utc::now().timestamp_millis());
@@ -2283,8 +2283,8 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
     assert!(ok(s), "list inv: {s}");
     // let fg = find_item(&inv, "FG-CARGO-MULE")
     //     .map_err(|e| format!("{e} — run manufacturing_flow first"))?;
-    let fg_sku = selected_fg()?;
-    let fg = find_item(&inv, &fg_sku);
+    let fg_sku = selected_fg();
+    let fg = find_item(&inv, &fg_sku)?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
     let anchor = find_item(&inv, selected_first_rm_sku().as_str()).map_err(|e| e.to_string())?;
     let warehouse_serial = anchor["warehouse_serial"]
@@ -2655,8 +2655,8 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
     assert!(ok(s), "list inv: {s}");
     // let fg = find_item(&inv, "FG-CARGO-MULE")
     //     .map_err(|e| format!("{e} — run inventory seed first"))?;
-    let fg_sku = selected_fg()?;
-    let fg = find_item(&inv, &fg_sku);
+    let fg_sku = selected_fg();
+    let fg = find_item(&inv, &fg_sku)?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
     let anchor = find_item(&inv, selected_first_rm_sku().as_str()).map_err(|e| e.to_string())?;
     let warehouse_serial = anchor["warehouse_serial"]
