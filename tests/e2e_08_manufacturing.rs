@@ -16,6 +16,44 @@ fn e2e_mfg_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
+
+/// Selected product-line helpers.
+///
+/// These deliberately resolve against the active product line rather than
+/// the manifest's engine product. This keeps manufacturing tests aligned
+/// with the catalogue seeded by E2E03.
+fn selected_fg() -> String {
+    product_line::primary_fg(&product_line::active())
+}
+
+fn selected_sa(index: usize) -> String {
+    let line = product_line::active();
+    let sas = product_line::pilot_sa_codes(&line);
+
+    sas.get(index)
+        .cloned()
+        .unwrap_or_else(|| {
+            panic!(
+                "active product line {} has no pilot subassembly at index {}. Available: {:?}",
+                line.meta.id,
+                index,
+                sas
+            )
+        })
+}
+
+fn selected_rms() -> Vec<product_line::PurchasableRm> {
+    product_line::purchasable_rms(&product_line::active())
+}
+
+fn selected_first_rm_sku() -> String {
+    selected_rms()
+        .first()
+        .map(|rm| rm.sku.clone())
+        .expect("active product line has no purchasable RM/PKG items")
+}
+
+
 // 
 // fn engine_fg() -> String {
 //     product_line::primary_fg(&product_line::engine())
@@ -250,13 +288,21 @@ async fn manufacturing_flow() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inventory: {s} {inv}");
 
-    for rm in product_line::purchasable_rms(&product_line::engine()) {
-        let _ = find_item(&inv, rm.sku.as_str())?;
-    }
-    println!("✓ all {} RM SKUs present", engine_rms().len());
+    // for rm in product_line::purchasable_rms(&product_line::engine()) {
+    //     let _ = find_item(&inv, rm.sku.as_str())?;
+    // }
+    // println!("✓ all {} RM SKUs present", engine_rms().len());
+
+	let rms = selected_rms();
+	
+	for rm in &rms {
+	    let _ = find_item(&inv, rm.sku.as_str())?;
+	}
+	
+	println!("✓ all {} RM/PKG SKUs present", rms.len());
 
     // Warehouse: from any known RM (same WH-RM from e2e_05)
-    let anchor = find_item(&inv, engine_first_rm_sku().as_str())?;
+    let anchor = find_item(&inv, selected_first_rm_sku().as_str())?;
     let warehouse_serial = anchor["warehouse_serial"]
         .as_i64()
         .or_else(|| anchor["warehouse_serial_id"].as_i64())
@@ -277,11 +323,11 @@ async fn manufacturing_flow() -> E2eResult<()> {
 
     // Subassembly + FG shells (created in e2e_03, qty 0 until this flow)
     let sa_ctrl =
-        extract_uuid(find_item(&inv, engine_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+        extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     let sa_prop =
-        extract_uuid(find_item(&inv, engine_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+        extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     let fg_uuid =
-        extract_uuid(find_item(&inv, engine_fg().as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+        extract_uuid(find_item(&inv, selected_fg().as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     println!("✓ SA-CTRL-CORE={sa_ctrl} SA-PROP-GROUND={sa_prop} FG={fg_uuid}");
 
     // =========================================================================
@@ -877,9 +923,9 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
         .map_err(|e| format!("{e} — run manufacturing_flow first"))?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
     let sa_ctrl =
-        extract_uuid(find_item(&inv, engine_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+        extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     let sa_prop =
-        extract_uuid(find_item(&inv, engine_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+        extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
 
     // Issue from RM warehouse (WH-RM serial=1), not FG warehouse
     let warehouse_serial = inv["data"]
@@ -922,7 +968,8 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
         .as_array()
         .ok_or("inventory data not an array")?;
     let mut bill_items = Vec::new();
-    for rm in product_line::purchasable_rms(&product_line::engine()) {
+    // for rm in product_line::purchasable_rms(&product_line::engine()) {
+    for rm in selected_rms(){
         let row = rows
             .iter()
             .find(|i| i["sku"].as_str() == Some(rm.sku.as_str()))
@@ -2163,7 +2210,7 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
     let fg = find_item(&inv, "FG-CARGO-MULE")
         .map_err(|e| format!("{e} — run manufacturing_flow first"))?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
-    let anchor = find_item(&inv, engine_first_rm_sku().as_str()).map_err(|e| e.to_string())?;
+    let anchor = find_item(&inv, selected_first_rm_sku().as_str()).map_err(|e| e.to_string())?;
     let warehouse_serial = anchor["warehouse_serial"]
         .as_i64()
         .or_else(|| anchor["warehouse_serial_id"].as_i64())
@@ -2176,7 +2223,8 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
     if let Some(vendor_uuid) = ctx.vendors.values().next().copied() {
         let rows = inv["data"].as_array().cloned().unwrap_or_default();
         let mut bill_items = Vec::new();
-        for rm in product_line::purchasable_rms(&product_line::engine()) {
+        // for rm in product_line::purchasable_rms(&product_line::engine()) {
+        for rm in selected_rms(){
             let Some(row) = rows.iter().find(|i| i["sku"].as_str() == Some(rm.sku.as_str())) else {
                 continue;
             };
@@ -2325,9 +2373,9 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
     println!("✓ actual-path PO {po_uuid}");
 
     let sa_ctrl =
-        extract_uuid(find_item(&inv, engine_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+        extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     let sa_prop =
-        extract_uuid(find_item(&inv, engine_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+        extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     ensure_pilot_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "1")
         .await
         .map_err(|e| e.to_string())?;
@@ -2532,7 +2580,7 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
     let fg = find_item(&inv, "FG-CARGO-MULE")
         .map_err(|e| format!("{e} — run inventory seed first"))?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
-    let anchor = find_item(&inv, engine_first_rm_sku().as_str()).map_err(|e| e.to_string())?;
+    let anchor = find_item(&inv, selected_first_rm_sku().as_str()).map_err(|e| e.to_string())?;
     let warehouse_serial = anchor["warehouse_serial"]
         .as_i64()
         .or_else(|| anchor["warehouse_serial_id"].as_i64())
@@ -2544,7 +2592,8 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
     if let Some(vendor_uuid) = ctx.vendors.values().next().copied() {
         let rows = inv["data"].as_array().cloned().unwrap_or_default();
         let mut bill_items = Vec::new();
-        for rm in product_line::purchasable_rms(&product_line::engine()) {
+        // for rm in product_line::purchasable_rms(&product_line::engine()) {
+        for rm in selected_rms(){
             let Some(row) = rows.iter().find(|i| i["sku"].as_str() == Some(rm.sku.as_str())) else {
                 continue;
             };
@@ -2706,9 +2755,9 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
     println!("✓ normal-path PO {po_uuid}");
 
     let sa_ctrl =
-        extract_uuid(find_item(&inv, engine_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+        extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     let sa_prop =
-        extract_uuid(find_item(&inv, engine_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+        extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     ensure_pilot_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "1")
         .await
         .map_err(|e| e.to_string())?;

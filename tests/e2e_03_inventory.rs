@@ -386,7 +386,7 @@ async fn inventory_master_data() -> E2eResult<()> {
                 extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     
             wh_serials.insert(code.clone(), serial);
-            wh_uuids.insert(code.clone(), uuid);
+            wh_uuids.insert(code.clone(), uuid.to_string());
     
             println!("✓ warehouse {code} serial={serial}");
         }
@@ -493,7 +493,7 @@ async fn inventory_master_data() -> E2eResult<()> {
             let uuid =
                 extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     
-            cat_uuids.insert(code.clone(), uuid);
+            cat_uuids.insert(code.clone(), uuid.to_string());
     
             println!("✓ category {code}");
         }

@@ -790,7 +790,7 @@ async fn manufacture_into_warehouse(
 async fn phone_factory_pilot_cycle() -> E2eResult<()> {
 	let line = product_line::active();
 	let scale = product_line::resolve_scale(&line);
-	let seed = phone_seed::seed();
+	// let seed = phone_seed::seed();
 	
 	let items = product_line::expand_items(&line);
 	// let boms = expand_boms(seed);
