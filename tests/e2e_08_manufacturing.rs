@@ -16,28 +16,28 @@ fn e2e_mfg_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-
-fn engine_fg() -> String {
-    product_line::primary_fg(&product_line::engine())
-}
-
-fn engine_sa(i: usize) -> String {
-    let sas = product_line::pilot_sa_codes(&product_line::engine());
-    sas.get(i)
-        .cloned()
-        .unwrap_or_else(|| format!("SA-{i}"))
-}
-
-fn engine_rms() -> Vec<product_line::PurchasableRm> {
-    product_line::purchasable_rms(&product_line::engine())
-}
-
-fn engine_first_rm_sku() -> String {
-    engine_rms()
-        .first()
-        .map(|r| r.sku.clone())
-        .unwrap_or_else(|| "RM-UNKNOWN".into())
-}
+// 
+// fn engine_fg() -> String {
+//     product_line::primary_fg(&product_line::engine())
+// }
+// 
+// fn engine_sa(i: usize) -> String {
+//     let sas = product_line::pilot_sa_codes(&product_line::engine());
+//     sas.get(i)
+//         .cloned()
+//         .unwrap_or_else(|| format!("SA-{i}"))
+// }
+// 
+// fn engine_rms() -> Vec<product_line::PurchasableRm> {
+//     product_line::purchasable_rms(&product_line::engine())
+// }
+// 
+// fn engine_first_rm_sku() -> String {
+//     engine_rms()
+//         .first()
+//         .map(|r| r.sku.clone())
+//         .unwrap_or_else(|| "RM-UNKNOWN".into())
+// }
 
 fn ok(status: reqwest::StatusCode) -> bool {
     status.is_success() || status.as_u16() == 201

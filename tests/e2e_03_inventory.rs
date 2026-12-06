@@ -34,7 +34,7 @@ fn find_by_sku<'a>(inv: &'a Value, sku: &str) -> Result<&'a Value, String> {
 #[tokio::test]
 async fn inventory_master_data() -> E2eResult<()> {
     let ctx = TestContext::from_saved_state().await?;
-    let line = product_line::engine();
+    /*let line = product_line::engine();
     let rms = product_line::purchasable_rms(&line);
     let primary_fg = product_line::primary_fg(&line);
     let sa_codes = product_line::pilot_sa_codes(&line);
@@ -306,7 +306,350 @@ async fn inventory_master_data() -> E2eResult<()> {
     assert!(ok(s), "get FG item: {s} {body}");
     println!("✓ get item {primary_fg}");
 
-    ctx.save_state().map_err(|e| e.to_string())?;
+    ctx.save_state().map_err(|e| e.to_string())?;*/
+    
+        let line = product_line::active();
+        let items = product_line::expand_items(&line);
+        let rms = product_line::purchasable_rms(&line);
+        let primary_fg = product_line::primary_fg(&line);
+        let sa_codes = product_line::pilot_sa_codes(&line);
+    
+        println!(
+            "✓ active product_line id={} items={} purchasable={} fg={} pilot_sas={:?}",
+            line.meta.id,
+            items.len(),
+            rms.len(),
+            primary_fg,
+            sa_codes
+        );
+    
+        let inv_rm = acct(&ctx, &["110701"]);
+        let inv_sa = acct(&ctx, &["110702", "110701"]);
+        let inv_fg = acct(&ctx, &["110703"]);
+        let cogs = acct(&ctx, &["560000"]);
+        let income = acct(&ctx, &["410100"]);
+    
+        // =========================================================================
+        // 1. Warehouses — use the selected product-line definition
+        // =========================================================================
+        let warehouse_specs: Vec<(String, String)> = line
+            .warehouses
+            .iter()
+            .map(|w| {
+                let code = w["code"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("warehouse without code in {}", line.meta.id))
+                    .to_string();
+    
+                let name = w["name"]
+                    .as_str()
+                    .unwrap_or(&code)
+                    .to_string();
+    
+                (code, name)
+            })
+            .collect();
+    
+        assert!(
+            !warehouse_specs.is_empty(),
+            "product line {} has no warehouse definitions",
+            line.meta.id
+        );
+    
+        let mut wh_serials: std::collections::HashMap<String, i64> =
+            std::collections::HashMap::new();
+        let mut wh_uuids: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+    
+        for (code, name) in &warehouse_specs {
+            let (s, body) = ctx
+                .client
+                .post(
+                    "/api/inventory/create/warehouse",
+                    json!({
+                        "code": code,
+                        "name": name,
+                        "description": format!("{} — {name}", line.meta.name),
+                        "location": "Kampala"
+                    }),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+    
+            assert!(ok(s), "warehouse {code}: {s} {body}");
+    
+            let serial = body["data"]["serial_id"]
+                .as_i64()
+                .ok_or("warehouse serial missing")?;
+    
+            let uuid =
+                extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+    
+            wh_serials.insert(code.clone(), serial);
+            wh_uuids.insert(code.clone(), uuid);
+    
+            println!("✓ warehouse {code} serial={serial}");
+        }
+    
+        let wh_rm = *wh_serials
+            .get("WH-RM")
+            .ok_or("active product line must define WH-RM")?;
+    
+        let wh_fg = *wh_serials
+            .get("WH-FG")
+            .ok_or("active product line must define WH-FG")?;
+    
+        // Packaging can share the RM warehouse when a product line has no WH-PKG.
+        let wh_pkg = *wh_serials.get("WH-PKG").unwrap_or(&wh_rm);
+    
+        let (s, body) = ctx
+            .client
+            .get("/api/inventory/list/warehouses")
+            .await
+            .map_err(|e| e.to_string())?;
+    
+        assert!(ok(s), "list warehouses: {s} {body}");
+    
+        let n_wh = body["data"].as_array().map(|a| a.len()).unwrap_or(0);
+    
+        assert!(
+            n_wh >= warehouse_specs.len(),
+            "expected at least {} product-line warehouses, got {n_wh}",
+            warehouse_specs.len()
+        );
+    
+        let wh_uuid = wh_uuids
+            .get("WH-RM")
+            .ok_or("WH-RM UUID missing")?
+            .clone();
+    
+        let (s, body) = ctx
+            .client
+            .get(&format!("/api/inventory/get/warehouse/{wh_uuid}"))
+            .await
+            .map_err(|e| e.to_string())?;
+    
+        assert!(ok(s), "get warehouse: {s} {body}");
+    
+        let wh_rm_name = warehouse_specs
+            .iter()
+            .find(|(code, _)| code == "WH-RM")
+            .map(|(_, name)| name.as_str())
+            .unwrap_or("Raw materials");
+    
+        let (s, body) = ctx
+            .client
+            .patch(
+                &format!("/api/inventory/update/warehouse/{wh_uuid}"),
+                json!({
+                    "code": "WH-RM",
+                    "name": wh_rm_name,
+                    "description": "Raw materials warehouse — updated",
+                    "location": "Kampala"
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+    
+        assert!(ok(s), "update warehouse: {s} {body}");
+    
+        println!("✓ warehouses list/get/update");
+    
+        // =========================================================================
+        // 2. Categories — product-line categories plus stress-test categories
+        // =========================================================================
+        let mut category_codes: std::collections::BTreeSet<String> = items
+            .iter()
+            .map(|item| item.cat.clone())
+            .filter(|cat| !cat.is_empty())
+            .collect();
+    
+        // These are also used by the independent synthetic volume fixtures below.
+        category_codes.extend(
+            ["RAW-ELEC", "RAW-MECH", "SA", "FG"]
+                .into_iter()
+                .map(str::to_string),
+        );
+    
+        let mut cat_uuids: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+    
+        for code in &category_codes {
+            let (s, body) = ctx
+                .client
+                .post(
+                    "/api/inventory/create/category",
+                    json!({
+                        "code": code,
+                        "name": code,
+                        "description": format!("Product-line category {code}")
+                    }),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+    
+            assert!(ok(s), "category {code}: {s} {body}");
+    
+            let uuid =
+                extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+    
+            cat_uuids.insert(code.clone(), uuid);
+    
+            println!("✓ category {code}");
+        }
+    
+        let (s, body) = ctx
+            .client
+            .get("/api/inventory/list/categories")
+            .await
+            .map_err(|e| e.to_string())?;
+    
+        assert!(ok(s), "list categories: {s} {body}");
+    
+        let n_categories = body["data"]
+            .as_array()
+            .map(|a| a.len())
+            .unwrap_or(0);
+    
+        assert!(
+            n_categories >= category_codes.len(),
+            "expected at least {} categories, got {n_categories}",
+            category_codes.len()
+        );
+    
+        let cat_raw = cat_uuids
+            .get("RAW-ELEC")
+            .ok_or("RAW-ELEC category missing")?
+            .clone();
+    
+        let (s, body) = ctx
+            .client
+            .get(&format!("/api/inventory/get/category/{cat_raw}"))
+            .await
+            .map_err(|e| e.to_string())?;
+    
+        assert!(ok(s), "get category: {s} {body}");
+    
+        println!("✓ categories list/get");
+    
+        // =========================================================================
+        // 3. Complete expanded product-line catalogue
+        // =========================================================================
+        for item in &items {
+            let cat = cat_uuids
+                .get(&item.cat)
+                .ok_or_else(|| format!("category {} missing for {}", item.cat, item.sku))?;
+    
+            let warehouse_serial = match item.item_type.as_str() {
+                "FG" => wh_fg,
+                "PKG" => wh_pkg,
+                _ => wh_rm,
+            };
+    
+            let item_type_api = match item.item_type.as_str() {
+                "SA" | "FG" => "Manufactured",
+                _ => "Purchased",
+            };
+    
+            let asset_account = match item.cat.as_str() {
+                "FG" => inv_fg.as_str(),
+                "SA" => inv_sa.as_str(),
+                _ => inv_rm.as_str(),
+            };
+    
+            // Roll-up items have no explicit standard cost in the JSON.
+            // They start at zero and receive their manufactured cost downstream.
+            let standard_cost = item.std_cost.unwrap_or(0.0);
+    
+            let (s, body) = ctx
+                .client
+                .post(
+                    "/api/inventory/create/item",
+                    json!({
+                        "sku": item.sku,
+                        "name": item.name,
+                        "warehouse_serial": warehouse_serial,
+                        "category_uuid": cat,
+                        "unit": item.uom,
+                        "item_type": item_type_api,
+                        "standard_cost": format!("{standard_cost:.4}"),
+                        "selling_price": "0",
+                        "track_quantity": true,
+                        "valuation_method": "WAVG",
+                        "asset_account": asset_account,
+                        "cogs_account": cogs,
+                        "income_account": income,
+                        "status": "Active"
+                    }),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+    
+            assert!(
+                ok(s),
+                "product-line item {} ({}): {s} {body}",
+                item.sku,
+                item.item_type
+            );
+    
+            println!("✓ item {} type={}", item.sku, item.item_type);
+        }
+    
+        // =========================================================================
+        // 4. Verify the complete selected catalogue
+        // =========================================================================
+        let (s, inv) = ctx
+            .client
+            .get("/api/inventory/list/inventory")
+            .await
+            .map_err(|e| e.to_string())?;
+    
+        assert!(ok(s), "list inventory: {s} {inv}");
+    
+        let n = inv["data"].as_array().map(|a| a.len()).unwrap_or(0);
+    
+        assert!(
+            n >= items.len(),
+            "expected at least {} product-line items, got {n}",
+            items.len()
+        );
+    
+        for item in &items {
+            let _ = find_by_sku(&inv, &item.sku)?;
+        }
+    
+        for rm in &rms {
+            let _ = find_by_sku(&inv, &rm.sku)?;
+        }
+    
+        let _ = find_by_sku(&inv, &primary_fg)?;
+    
+        for sa in &sa_codes {
+            let _ = find_by_sku(&inv, sa)?;
+        }
+    
+        println!(
+            "✓ inventory catalogue verified: {} expanded items, {} purchasable items, {} pilot subassemblies",
+            items.len(),
+            rms.len(),
+            sa_codes.len()
+        );
+    
+        let fg_row = find_by_sku(&inv, &primary_fg)?;
+        let fg_uuid = extract_uuid(fg_row, &["uuid"]).map_err(|e| e.to_string())?;
+    
+        let (s, body) = ctx
+            .client
+            .get(&format!("/api/inventory/get/item/{fg_uuid}"))
+            .await
+            .map_err(|e| e.to_string())?;
+    
+        assert!(ok(s), "get primary FG {primary_fg}: {s} {body}");
+    
+        println!("✓ get primary FG {primary_fg}");
+    
+        ctx.save_state().map_err(|e| e.to_string())?;
+    
 
     // -------------------------------------------------------------------------
     // Bulk catalog: modules (L1) + extra RMs toward 100-component class products

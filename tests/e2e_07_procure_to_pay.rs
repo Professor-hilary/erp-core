@@ -16,7 +16,8 @@ fn ok(status: reqwest::StatusCode) -> bool {
 #[tokio::test]
 async fn procure_to_pay() -> E2eResult<()> {
     let mut ctx = TestContext::from_saved_state().await?;
-    let line = product_line::engine();
+    // let line = product_line::engine();
+    let line = product_line::active();
     let rms = product_line::purchasable_rms(&line);
 
     // Ensure we have cash / equity / AP context from earlier phases
@@ -143,7 +144,7 @@ async fn procure_to_pay() -> E2eResult<()> {
 
     // Cash purchase
     // Reuse first inventory item (from credit P2P) or fail clearly
-    let (s, inv) = ctx
+    /*let (s, inv) = ctx
         .client
         .get("/api/inventory/list/inventory")
         .await
@@ -153,7 +154,31 @@ async fn procure_to_pay() -> E2eResult<()> {
         .as_array()
         .and_then(|a| a.first())
         .and_then(|i| i["serial_id"].as_i64())
-        .ok_or("need stock item — run procure_to_pay first")?;
+        .ok_or("need stock item — run procure_to_pay first")?;*/
+    // Cash purchase — deliberately select a purchasable item from this product line.
+    let first_rm = rms
+        .first()
+        .ok_or("no purchasable RM/PKG in active product line")?;
+    
+    let (s, inv) = ctx
+        .client
+        .get("/api/inventory/list/inventory")
+        .await
+        .map_err(|e| e.to_string())?;
+    
+    assert!(ok(s), "list inventory: {s} {inv}");
+    
+    let stock_item_id = inv["data"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter().find(|item| {
+                item["sku"].as_str() == Some(first_rm.sku.as_str())
+            })
+        })
+        .and_then(|item| item["serial_id"].as_i64())
+        .ok_or_else(|| {
+            format!("cash-purchase item {} missing from inventory", first_rm.sku)
+        })?;
 
     let (s, body) = ctx
         .client
@@ -169,9 +194,12 @@ async fn procure_to_pay() -> E2eResult<()> {
                 "payment_status": "paid",
                 "items": [{
                     "stock_item_id": stock_item_id,
-                    "description": "Cash buy top-up",
+                    "description": format!("{} cash top-up", first_rm.sku),
                     "quantity": "10",
-                    "unit_price": "32000",
+                    "unit_price": first_rm.unit_price.as_str(),
+                    // "description": "Cash buy top-up",
+                    // "quantity": "10",
+                    // "unit_price": "32000",
                     "tax_rate": "18"
                 }]
             }),
