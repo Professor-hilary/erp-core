@@ -329,9 +329,16 @@ async fn phone_factory_mfg_structure() -> E2eResult<()> {
     );
 
     let sku_uuid = resolve_item_uuids(&ctx).await?;
+    // assert!(
+    //     sku_uuid.keys().any(|k| k.starts_with("FG-PHN-")),
+    //     "no FG-PHN items — run phone_factory_master_data first"
+    // );
+    let primary_fg = product_line::primary_fg(&line);
+    
     assert!(
-        sku_uuid.keys().any(|k| k.starts_with("FG-PHN-")),
-        "no FG-PHN items — run phone_factory_master_data first"
+        sku_uuid.contains_key(&primary_fg),
+        "primary finished good {} is missing from inventory — run phone_factory_master_data first",
+        primary_fg
     );
 
 	let work_centers = product_line::expand_work_centers(&line);
@@ -446,9 +453,17 @@ async fn phone_factory_mfg_structure() -> E2eResult<()> {
         "✓ BOMs expanded={} created_or_existing={bom_ok} failed={bom_fail}",
         boms.len()
     );
-    assert!(
-        bom_ok >= 20,
-        "expected a solid BOM tree, got ok={bom_ok} fail={bom_fail}"
+    // assert!(
+    //     bom_ok >= 20,
+    //     "expected a solid BOM tree, got ok={bom_ok} fail={bom_fail}"
+    // );
+    assert_eq!(
+        bom_ok,
+        boms.len(),
+        "not all product-line BOM definitions were created: expected={}, created_or_existing={}, failed={}",
+        boms.len(),
+        bom_ok,
+        bom_fail
     );
 
     // let routings = expand_routings(seed);
@@ -830,32 +845,74 @@ async fn phone_factory_pilot_cycle() -> E2eResult<()> {
     );
     let mut demand: HashMap<String, f64> = HashMap::new();
     // recursive explode via expanded BOM map
-    let bom_map: HashMap<String, &phone_seed::ExpandedBom> =
-        boms.iter().map(|b| (b.output_sku.clone(), b)).collect();
+    // let bom_map: HashMap<String, &phone_seed::ExpandedBom> =
+    //     boms.iter().map(|b| (b.output_sku.clone(), b)).collect();
+    // fn accumulate(
+    //     sku: &str,
+    //     need: f64,
+    //     bom_map: &HashMap<String, &phone_seed::ExpandedBom>,
+    //     demand: &mut HashMap<String, f64>,
+    //     depth: usize,
+    // ) {
+    //     if depth > 8 {
+    //         return;
+    //     }
+    //     if let Some(bom) = bom_map.get(sku) {
+    //         for (comp, qty_per, scrap_pct) in &bom.lines {
+    //             let factor = 1.0 + scrap_pct / 100.0;
+    //             let child_need = need * qty_per * factor;
+    //             if bom_map.contains_key(comp) {
+    //                 accumulate(comp, child_need, bom_map, demand, depth + 1);
+    //             } else {
+    //                 *demand.entry(comp.clone()).or_insert(0.0) += child_need;
+    //             }
+    //         }
+    //     } else {
+    //         *demand.entry(sku.to_string()).or_insert(0.0) += need;
+    //     }
+    // }
+    let bom_map: HashMap<String, &product_line::ExpandedBom> =
+        boms.iter()
+            .map(|bom| (bom.output_sku.clone(), bom))
+            .collect();
+    
     fn accumulate(
         sku: &str,
         need: f64,
-        bom_map: &HashMap<String, &phone_seed::ExpandedBom>,
+        bom_map: &HashMap<String, &product_line::ExpandedBom>,
         demand: &mut HashMap<String, f64>,
         depth: usize,
     ) {
         if depth > 8 {
             return;
         }
+    
         if let Some(bom) = bom_map.get(sku) {
-            for (comp, qty_per, scrap_pct) in &bom.lines {
-                let factor = 1.0 + scrap_pct / 100.0;
-                let child_need = need * qty_per * factor;
-                if bom_map.contains_key(comp) {
-                    accumulate(comp, child_need, bom_map, demand, depth + 1);
+            for component in &bom.lines {
+                let scrap_factor = 1.0 + component.scrap_pct / 100.0;
+    
+                let child_need =
+                    need * component.quantity_per * scrap_factor;
+    
+                if bom_map.contains_key(&component.component_sku) {
+                    accumulate(
+                        &component.component_sku,
+                        child_need,
+                        bom_map,
+                        demand,
+                        depth + 1,
+                    );
                 } else {
-                    *demand.entry(comp.clone()).or_insert(0.0) += child_need;
+                    *demand
+                        .entry(component.component_sku.clone())
+                        .or_insert(0.0) += child_need;
                 }
             }
         } else {
             *demand.entry(sku.to_string()).or_insert(0.0) += need;
         }
     }
+    
     for sku in &build_skus {
         accumulate(sku, qty as f64, &bom_map, &mut demand, 0);
     }
