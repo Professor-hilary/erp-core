@@ -127,6 +127,38 @@ fn find_item<'a>(inv: &'a serde_json::Value, sku: &str) -> Result<&'a serde_json
         .ok_or_else(|| format!("sku {sku} not in inventory — run e2e_05 first"))
 }
 
+fn inventory_uuid_map(
+    inv: &serde_json::Value,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let rows = inv["data"]
+        .as_array()
+        .ok_or_else(|| "inventory data not an array".to_string())?;
+
+    let mut map = std::collections::HashMap::new();
+
+    for row in rows {
+        let sku = row["sku"]
+            .as_str()
+            .ok_or_else(|| "inventory row missing SKU".to_string())?;
+
+        let uuid = extract_uuid(row, &["uuid"])
+            .map_err(|e| format!("inventory item {sku}: {e}"))?;
+
+        map.insert(sku.to_string(), uuid);
+    }
+
+    Ok(map)
+}
+
+fn required_item_uuid(
+    map: &std::collections::HashMap<String, String>,
+    sku: &str,
+) -> Result<String, String> {
+    map.get(sku)
+        .cloned()
+        .ok_or_else(|| format!("SKU {sku} not found in inventory"))
+}
+
 #[allow(dead_code)]
 async fn uuid_by_sku(ctx: &TestContext, sku: &str) -> Result<String, String> {
     let (s, body) = ctx
@@ -292,6 +324,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
     //     let _ = find_item(&inv, rm.sku.as_str())?;
     // }
     // println!("✓ all {} RM SKUs present", engine_rms().len());
+    let sku_uuid = inventory_uuid_map(&inv)?;
 
 	let rms = selected_rms();
 	
