@@ -53,30 +53,6 @@ fn selected_first_rm_sku() -> String {
         .expect("active product line has no purchasable RM/PKG items")
 }
 
-
-// 
-// fn engine_fg() -> String {
-//     product_line::primary_fg(&product_line::engine())
-// }
-// 
-// fn engine_sa(i: usize) -> String {
-//     let sas = product_line::pilot_sa_codes(&product_line::engine());
-//     sas.get(i)
-//         .cloned()
-//         .unwrap_or_else(|| format!("SA-{i}"))
-// }
-// 
-// fn engine_rms() -> Vec<product_line::PurchasableRm> {
-//     product_line::purchasable_rms(&product_line::engine())
-// }
-// 
-// fn engine_first_rm_sku() -> String {
-//     engine_rms()
-//         .first()
-//         .map(|r| r.sku.clone())
-//         .unwrap_or_else(|| "RM-UNKNOWN".into())
-// }
-
 fn ok(status: reqwest::StatusCode) -> bool {
     status.is_success() || status.as_u16() == 201
 }
@@ -320,10 +296,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inventory: {s} {inv}");
 
-    // for rm in product_line::purchasable_rms(&product_line::engine()) {
-    //     let _ = find_item(&inv, rm.sku.as_str())?;
-    // }
-    // println!("✓ all {} RM SKUs present", engine_rms().len());
     let sku_uuid = inventory_uuid_map(&inv)?;
 
 	let rms = selected_rms();
@@ -340,19 +312,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
         .as_i64()
         .or_else(|| anchor["warehouse_serial_id"].as_i64())
         .unwrap_or(1);
-
-    // Leaf RM UUIDs
-    let mcues = extract_uuid(find_item(&inv, "MCU-STM32")?, &["uuid"])?;
-    let imu = extract_uuid(find_item(&inv, "IMU-9DOF")?, &["uuid"])?;
-    let _mcust = extract_uuid(find_item(&inv, "MCU-ESP32")?, &["uuid"])?;
-    let esc = extract_uuid(find_item(&inv, "ESC-40A")?, &["uuid"])?;
-    let mtr = extract_uuid(find_item(&inv, "MTR-BLDC")?, &["uuid"])?;
-    let bat = extract_uuid(find_item(&inv, "BAT-4S5AH")?, &["uuid"])?;
-    let pcb = extract_uuid(find_item(&inv, "PCB-CTRL-V1")?, &["uuid"])?;
-    let frm = extract_uuid(find_item(&inv, "FRM-GROUND")?, &["uuid"])?;
-    let sen = extract_uuid(find_item(&inv, "SENS-US")?, &["uuid"])?;
-    let cbl = extract_uuid(find_item(&inv, "CBL-HARN")?, &["uuid"])?;
-    let fst = extract_uuid(find_item(&inv, "FST-KIT")?, &["uuid"])?;
 
     // Subassembly + FG shells (created in e2e_03, qty 0 until this flow)
     let sa_ctrl =
@@ -399,45 +358,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
             wc.code
         );
     }
-    // let (s, body) = ctx
-    //     .client
-    //     .post(
-    //         "/api/manufacturing/create/routing/workcenter",
-    //         json!({
-    //             "code": "WC-ASSY",
-    //             "name": "Assembly Bench",
-    //             "labor_rate": "15000",          // UGX per hour
-    //             "allocation_base": "DirectLaborHours",
-    //             "department_code": "Production"
-    //         }),
-    //     )
-    //     .await
-    //     .map_err(|e| e.to_string())?;
-    // assert!(
-    //     ok(s) || already_exists(s, &body),
-    //     "work center assembly: {s} {body}"
-    // );
-    // println!("✓ work center WC-ASSY");
-// 
-//     let (s, body) = ctx
-//         .client
-//         .post(
-//             "/api/manufacturing/create/routing/workcenter",
-//             json!({
-//                 "code": "WC-FINISH",
-//                 "name": "Finishing Station",
-//                 "labor_rate": "12000",
-//                 "allocation_base": "MachineHours",
-//                 "department_code": "Production"
-//             }),
-//         )
-//         .await
-//         .map_err(|e| e.to_string())?;
-//     assert!(
-//         ok(s) || already_exists(s, &body),
-//         "work center finish: {s} {body}"
-//     );
-//     println!("✓ work center WC-FINISH");
 
     // =========================================================================
     // 2. Routing header + operations (sequence on work centers) — FG only
@@ -520,7 +440,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "overhead rate: {s} {body}");
-    // rate ≈ 15000 UGX per labor hour
     println!("✓ overhead rate LABOR_HOURS");
 
     // =========================================================================
@@ -528,188 +447,105 @@ async fn manufacturing_flow() -> E2eResult<()> {
     //    Level 1 (subassemblies) → Level 0 (FG)
     //    explode_bom + production_order_materials already recurse to leaves.
     // =========================================================================
+    let boms = product_line::expand_boms(&line);
+    let build_order = product_line::build_order(&line);
+    
+    let mut bom_uuid_by_output: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    
+    let mut bom_count = 0usize;
+    
+    for bom in boms
+        .iter()
+        .filter(|bom| build_order.contains(&bom.output_sku))
+    {
+        let product_uuid = required_item_uuid(&sku_uuid, &bom.output_sku)?;
+    
+        let mut lines = Vec::new();
+    
+        for (index, component) in bom.lines.iter().enumerate() {
+            let component_uuid =
+                required_item_uuid(&sku_uuid, &component.component_sku)?;
+    
+            let scrap_factor = 1.0 + component.scrap_pct / 100.0;
+    
+            let mut line_payload = json!({
+                "line_number": index + 1,
+                "component_item_uuid": component_uuid,
+                "quantity_per": format!("{}", component.quantity_per),
+                "uom": "EA",
+                "scrap_factor": format!("{scrap_factor:.6}"),
+                "is_phantom": false
+            });
+    
+            if let Some(child_bom_uuid) =
+                bom_uuid_by_output.get(&component.component_sku)
+            {
+                line_payload["child_bom_uuid"] = json!(child_bom_uuid);
+            }
+    
+            lines.push(line_payload);
+        }
+    
+        let bom_code = format!("BOM-{}", bom.output_sku);
+    
+        let (s, body) = ctx
+            .client
+            .post(
+                "/api/manufacturing/create/bom",
+                json!({
+                    "header": {
+                        "bom_code": bom_code,
+                        "product_item_uuid": product_uuid,
+                        "description": format!(
+                            "Product-line BOM for {}",
+                            bom.output_sku
+                        ),
+                        "revision": "1",
+                        "is_default": true,
+                        "is_active": true
+                    },
+                    "lines": lines
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+    
+        assert!(
+            ok(s),
+            "create BOM {}: {s} {body}",
+            bom.output_sku
+        );
+    
+        let bom_uuid = extract_uuid(&body, &["data", "header", "uuid"])
+            .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
+            .map_err(|e| e.to_string())?;
+    
+        bom_uuid_by_output.insert(bom.output_sku.clone(), bom_uuid);
+        bom_count += 1;
+    
+        println!("✓ BOM {} created", bom.output_sku);
+    }
+    
+    assert_eq!(
+        bom_count,
+        build_order.len(),
+        "not every BOM in the selected build order was created"
+    );
+    
+    println!("✓ {} product-line BOMs created", bom_count);
 
-    // 4a. SA-CTRL-CORE: electronics brain
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/bom",
-            json!({
-                "header": {
-                    "bom_code": "BOM-SA-CTRL-CORE-v1",
-                    "product_item_uuid": sa_ctrl,
-                    "description": "Control core subassembly (MCU + IMU + PCB)",
-                    "revision": "1",
-                    "is_default": true,
-                    "is_active": true
-                },
-                "lines": [
-                    {
-                        "line_number": 1,
-                        "component_item_uuid": mcues,
-                        "quantity_per": "1",
-                        "uom": "pc",
-                        "scrap_factor": "1.0"
-                    },
-                    {
-                        "line_number": 2,
-                        "component_item_uuid": imu,
-                        "quantity_per": "1",
-                        "uom": "pc",
-                        "scrap_factor": "1.0"
-                    },
-                    {
-                        "line_number": 3,
-                        "component_item_uuid": pcb,
-                        "quantity_per": "1",
-                        "uom": "pc",
-                        "scrap_factor": "1.0"
-                    }
-                ]
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "create BOM SA-CTRL-CORE: {s} {body}");
-    let bom_sa_ctrl = extract_uuid(&body, &["data", "header", "uuid"])
-        .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
-        .map_err(|e| e.to_string())?;
-    println!("✓ BOM SA-CTRL-CORE {bom_sa_ctrl}");
-
-    // 4b. SA-PROP-GROUND: drive train
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/bom",
-            json!({
-                "header": {
-                    "bom_code": "BOM-SA-PROP-GROUND-v1",
-                    "product_item_uuid": sa_prop,
-                    "description": "Ground propulsion subassembly (motors + ESC + chassis)",
-                    "revision": "1",
-                    "is_default": true,
-                    "is_active": true
-                },
-                "lines": [
-                    {
-                        "line_number": 1,
-                        "component_item_uuid": mtr,
-                        "quantity_per": "2",
-                        "uom": "pc",
-                        "scrap_factor": "1.0"
-                    },
-                    {
-                        "line_number": 2,
-                        "component_item_uuid": esc,
-                        "quantity_per": "2",
-                        "uom": "pc",
-                        "scrap_factor": "1.0"
-                    },
-                    {
-                        "line_number": 3,
-                        "component_item_uuid": frm,
-                        "quantity_per": "1",
-                        "uom": "pc",
-                        "scrap_factor": "1.0"
-                    }
-                ]
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "create BOM SA-PROP-GROUND: {s} {body}");
-    let bom_sa_prop = extract_uuid(&body, &["data", "header", "uuid"])
-        .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
-        .map_err(|e| e.to_string())?;
-    println!("✓ BOM SA-PROP-GROUND {bom_sa_prop}");
-
-    // 4c. FG-CARGO-MULE: top-level multi-level BOM (SAs + remaining leaves)
-    //     child_bom_uuid pins the exact sub-BOM revisions we just created;
-    //     explode_bom will also find them via product_item_uuid if omitted.
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/bom",
-            json!({
-                "header": {
-                    "bom_code": "BOM-CARGO-MULE-v1",
-                    "product_item_uuid": fg_uuid,
-                    "description": "engine-product site delivery robot (multi-level)",
-                    "revision": "1",
-                    "is_default": true,
-                    "is_active": true
-                },
-                "lines": [
-                    {
-                        "line_number": 1,
-                        "component_item_uuid": sa_ctrl,
-                        "quantity_per": "1",
-                        "uom": "pc",
-                        "scrap_factor": "1.0",
-                        "child_bom_uuid": bom_sa_ctrl,
-                        "is_phantom": false
-                    },
-                    {
-                        "line_number": 2,
-                        "component_item_uuid": sa_prop,
-                        "quantity_per": "1",
-                        "uom": "pc",
-                        "scrap_factor": "1.0",
-                        "child_bom_uuid": bom_sa_prop,
-                        "is_phantom": false
-                    },
-                    {
-                        "line_number": 3,
-                        "component_item_uuid": bat,
-                        "quantity_per": "1",
-                        "uom": "pc",
-                        "scrap_factor": "1.0"
-                    },
-                    {
-                        "line_number": 4,
-                        "component_item_uuid": sen,
-                        "quantity_per": "2",
-                        "uom": "pc",
-                        "scrap_factor": "1.0"
-                    },
-                    {
-                        "line_number": 5,
-                        "component_item_uuid": cbl,
-                        "quantity_per": "1",
-                        "uom": "pc",
-                        "scrap_factor": "1.0"
-                    },
-                    {
-                        "line_number": 6,
-                        "component_item_uuid": fst,
-                        "quantity_per": "2",
-                        "uom": "pc",
-                        "scrap_factor": "1.0"
-                    }
-                ]
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "create BOM FG multi-level: {s} {body}");
-    let bom_uuid = extract_uuid(&body, &["data", "header", "uuid"])
-        .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
-        .map_err(|e| e.to_string())?;
-    println!("✓ BOM FG multi-level {bom_uuid}");
-
-    // Optional: fetch top BOM to confirm structure is stored
-    let (s, body) = ctx
-        .client
-        .get(&format!("/api/manufacturing/get/bom/{bom_uuid}"))
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "get BOM: {s} {body}");
-    let n_lines = body["data"]["lines"]
-        .as_array()
-        .map(|a| a.len())
-        .unwrap_or(0);
-    assert_eq!(n_lines, 6, "expected 6 top-level BOM lines, got {n_lines}");
-    println!("✓ get BOM has {n_lines} top-level lines (2 SA + 4 leaf)");
+    let expected_top_level_lines = boms
+        .iter()
+        .find(|bom| bom.output_sku == fg_sku)
+        .map(|bom| bom.lines.len())
+        .expect("selected FG must have a BOM");
+    
+    assert_eq!(
+        n_lines,
+        expected_top_level_lines,
+        "wrong number of top-level BOM lines for {fg_sku}"
+    );
 
     // =========================================================================
     // 5. Production order (material requirements explode to leaves via explode_bom)
@@ -734,9 +570,26 @@ async fn manufacturing_flow() -> E2eResult<()> {
     println!("✓ production order {order_no} uuid={po_uuid}");
 
     // Stocked SA default: manufacture subassemblies into WH-RM before parent issue
-    ensure_pilot_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "10")
+    // ensure_pilot_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "10")
+    //     .await
+    //     .map_err(|e| e.to_string())?;
+    for sku in &build_order {
+        if sku == &fg_sku || !sku.starts_with("SA-") {
+            continue;
+        }
+    
+        let product_uuid = required_item_uuid(&sku_uuid, sku)?;
+    
+        manufacture_into_warehouse(
+            &ctx,
+            product_uuid,
+            "10",
+            warehouse_serial,
+            sku,
+        )
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("stock subassembly {sku}: {e}"))?;
+    }
 
     // =========================================================================
     // 6. Bulk issue materials (BOM explode → Dr WIP / Cr RM on leaves only)
@@ -985,15 +838,9 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inv: {s}");
-    // let fg = find_item(&inv, "FG-CARGO-MULE")
-    //     .map_err(|e| format!("{e} — run manufacturing_flow first"))?;
     let fg_sku = selected_fg();
     let fg = find_item(&inv, &fg_sku)?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
-    let sa_ctrl =
-        extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
-    let sa_prop =
-        extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
 
     // Issue from RM warehouse (WH-RM serial=1), not FG warehouse
     let warehouse_serial = inv["data"]
@@ -1285,8 +1132,6 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inv: {s}");
-    // let fg = find_item(&inv, "FG-CARGO-MULE")
-    //     .map_err(|e| format!("{e} — run manufacturing_flow first"))?;
     let fg_sku = selected_fg();
     let fg = find_item(&inv, &fg_sku)?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
@@ -1518,7 +1363,6 @@ async fn manufacturing_labour_std_only_no_false_actual() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inv: {s}");
-    // let fg = find_item(&inv, "FG-CARGO-MULE").map_err(|e| e.to_string())?;
     let fg_sku = selected_fg();
     let fg = find_item(&inv, &fg_sku)?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
@@ -1610,7 +1454,6 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inv: {s}");
-    // let fg = find_item(&inv, "FG-CARGO-MULE").map_err(|e| e.to_string())?;
     let fg_sku = selected_fg();
     let fg = find_item(&inv, &fg_sku)?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
@@ -1989,14 +1832,24 @@ async fn manufacturing_deep_bom_volume() -> E2eResult<()> {
     assert!(ok(s), "FG deep BOM: {s} {body}");
     println!("✓ L3 FG-DEEP-VOLUME BOM");
 
+	// Routing section
+    let fg_sku = selected_fg();
+    
+    let fg_routing = product_line::expand_routings(&line)
+        .into_iter()
+        .find(|routing| routing.item_sku == fg_sku)
+        .ok_or_else(|| format!("no routing defined for selected FG {fg_sku}"))?;
+    
+    let routing_code = format!("RT-{fg_sku}-v1");
+    
     let (s, body) = ctx
         .client
         .post(
             "/api/manufacturing/create/routing/header",
             json!({
                 "product_item_uuid": fg_uuid,
-                "routing_code": "RT-DEEP-VOLUME-v1",
-                "notes": "Deep volume routing",
+                "routing_code": routing_code,
+                "notes": format!("Product-line routing for {fg_sku}"),
                 "version": "1",
                 "base_quantity": 1,
                 "effective_date": "2026-01-01",
@@ -2006,35 +1859,52 @@ async fn manufacturing_deep_bom_volume() -> E2eResult<()> {
         )
         .await
         .map_err(|e| e.to_string())?;
-    assert!(ok(s), "routing: {s} {body}");
-    let routing_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
-    for (seq, (wc, setup, run)) in [
-        ("WC-ASSY", "20", "45"),
-        ("WC-FINISH", "10", "30"),
-        ("WC-VOL-03", "15", "20"),
-    ]
-    .iter()
-    .enumerate()
-    {
+    
+    assert!(ok(s), "routing header: {s} {body}");
+    
+    let routing_uuid =
+        extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+    
+    for op in &fg_routing.ops {
+        let sequence = op["seq"].as_i64().unwrap_or(10);
+        let work_center = op["wc"].as_str().unwrap_or("");
+        let minutes_per_unit = op["min_per_unit"].as_f64().unwrap_or(1.0);
+    
+        assert!(
+            !work_center.is_empty(),
+            "routing operation {sequence} has no work centre"
+        );
+    
         let (s, body) = ctx
             .client
             .post(
                 "/api/manufacturing/create/routing/operation",
                 json!({
                     "routing_uuid": routing_uuid,
-                    "sequence": (seq + 1) * 10,
-                    "operation_name": format!("Deep op {}", seq + 1),
-                    "work_center": wc,
-                    "description": format!("Volume routing step {}", seq + 1),
-                    "setup_time_minutes": setup,
-                    "run_time_minutes": run
+                    "sequence": sequence,
+                    "operation_name": format!("{work_center} seq{sequence}"),
+                    "work_center": work_center,
+                    "description": format!(
+                        "{work_center} @ {minutes_per_unit:.3} min/unit"
+                    ),
+                    "setup_time_minutes": "0",
+                    "run_time_minutes": format!("{minutes_per_unit}")
                 }),
             )
             .await
             .map_err(|e| e.to_string())?;
-        assert!(ok(s) || s.as_u16() == 409, "op: {s} {body}");
+    
+        assert!(
+            ok(s),
+            "routing operation {sequence} ({work_center}): {s} {body}"
+        );
     }
-    println!("✓ deep routing ops");
+    
+    println!(
+        "✓ routing {} created with {} operations",
+        routing_code,
+        fg_routing.ops.len()
+    );
 
     let vendor_uuid = *ctx
         .vendors
