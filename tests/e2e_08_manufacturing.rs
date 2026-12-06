@@ -333,45 +333,78 @@ async fn manufacturing_flow() -> E2eResult<()> {
     // =========================================================================
     // 1. Work centers (labor rate + allocation base for OH)
     // =========================================================================
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/routing/workcenter",
-            json!({
-                "code": "WC-ASSY",
-                "name": "Assembly Bench",
-                "labor_rate": "15000",          // UGX per hour
-                "allocation_base": "DirectLaborHours",
-                "department_code": "Production"
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
+    let line = product_line::active();
+    let work_centers = product_line::expand_work_centers(&line);
+    
     assert!(
-        ok(s) || already_exists(s, &body),
-        "work center assembly: {s} {body}"
+        !work_centers.is_empty(),
+        "active product line must define work centres"
     );
-    println!("✓ work center WC-ASSY");
-
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/routing/workcenter",
-            json!({
-                "code": "WC-FINISH",
-                "name": "Finishing Station",
-                "labor_rate": "12000",
-                "allocation_base": "MachineHours",
-                "department_code": "Production"
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(
-        ok(s) || already_exists(s, &body),
-        "work center finish: {s} {body}"
-    );
-    println!("✓ work center WC-FINISH");
+    
+    for wc in &work_centers {
+        let (s, body) = ctx
+            .client
+            .post(
+                "/api/manufacturing/create/routing/workcenter",
+                json!({
+                    "code": wc.code,
+                    "name": wc.name,
+                    "labor_rate": format!(
+                        "{:.4}",
+                        wc.labor_rate_hr.unwrap_or(0.0)
+                    ),
+                    "allocation_base": "DirectLaborHours",
+                    "department_code": wc.department.as_deref().unwrap_or("")
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+    
+        assert!(
+            ok(s) || already_exists(s, &body),
+            "work centre {} creation failed: {s} {body}",
+            wc.code
+        );
+    }
+    // let (s, body) = ctx
+    //     .client
+    //     .post(
+    //         "/api/manufacturing/create/routing/workcenter",
+    //         json!({
+    //             "code": "WC-ASSY",
+    //             "name": "Assembly Bench",
+    //             "labor_rate": "15000",          // UGX per hour
+    //             "allocation_base": "DirectLaborHours",
+    //             "department_code": "Production"
+    //         }),
+    //     )
+    //     .await
+    //     .map_err(|e| e.to_string())?;
+    // assert!(
+    //     ok(s) || already_exists(s, &body),
+    //     "work center assembly: {s} {body}"
+    // );
+    // println!("✓ work center WC-ASSY");
+// 
+//     let (s, body) = ctx
+//         .client
+//         .post(
+//             "/api/manufacturing/create/routing/workcenter",
+//             json!({
+//                 "code": "WC-FINISH",
+//                 "name": "Finishing Station",
+//                 "labor_rate": "12000",
+//                 "allocation_base": "MachineHours",
+//                 "department_code": "Production"
+//             }),
+//         )
+//         .await
+//         .map_err(|e| e.to_string())?;
+//     assert!(
+//         ok(s) || already_exists(s, &body),
+//         "work center finish: {s} {body}"
+//     );
+//     println!("✓ work center WC-FINISH");
 
     // =========================================================================
     // 2. Routing header + operations (sequence on work centers) — FG only
