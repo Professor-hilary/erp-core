@@ -304,11 +304,13 @@ async fn ensure_active_product_line_boms(
         let mut lines = Vec::new();
         for (idx, component) in bom.lines.iter().enumerate() {
             let component_uuid = required_item_uuid(&sku_uuid, &component.component_sku)?;
-            let scrap_factor = 1.0 + component.scrap_pct.unwrap_or(0.0) / 100.0;
+            // let scrap_factor = 1.0 + component.scrap_pct.unwrap_or(0.0) / 100.0;
+            let scrap_factor = 1.0 + component.scrap_pct / 100.0;
             let mut line_payload = json!({
                 "line_number": idx + 1,
                 "component_item_uuid": component_uuid,
-                "quantity_per": format!("{:.6}", component.qty_per),
+                // "quantity_per": format!("{:.6}", component.qty_per),
+                "quantity_per": format!("{:.6}", component.quantity_per),
                 "uom": "EA",
                 "scrap_factor": format!("{scrap_factor:.6}"),
                 "is_phantom": false
@@ -434,7 +436,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert!(ok(s), "list inventory: {s} {inv}");
 
     let sku_uuid = inventory_uuid_map(&inv)?;
-    let line = product_line::active();
     let fg_sku = selected_fg();
 
 	let rms = selected_rms();
@@ -1324,6 +1325,24 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
         );
         println!("✓ Actual ASSY rate 15000");
     }
+
+    let (s, emps) = ctx
+        .client
+        .get("/api/workforce/list/employees")
+        .await
+        .map_err(|e| e.to_string())?;
+    
+    assert!(ok(s), "employees: {s} {emps}");
+    
+    let emp_rows = emps["data"].as_array().cloned().unwrap_or_default();
+    
+    assert!(emp_rows.len() >= 2, "need at least two employees");
+    
+    let emp1 = extract_uuid(&emp_rows[0], &["uuid"])
+        .map_err(|e| e.to_string())?;
+    
+    let emp2 = extract_uuid(&emp_rows[1], &["uuid"])
+        .map_err(|e| e.to_string())?;
 
     // Team timesheet: 2 employees × 4 hours Direct on this order
     let (s, body) = ctx
@@ -2670,6 +2689,11 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     println!("✓ FG BOM ready for normal-completion PO");
+
+    let order_no = format!(
+        "PO-NORMAL-{}",
+        chrono::Utc::now().timestamp_millis()
+    );
 
     let (s, body) = ctx
         .client
