@@ -381,17 +381,17 @@ async fn stock_build_order_sas(
 }
 
 /// Ensure engine-product SAs exist in WH-RM before parent material issue.
-async fn ensure_pilot_sas_stocked(
-    ctx: &TestContext,
-    sa_ctrl: impl std::fmt::Display,
-    sa_prop: impl std::fmt::Display,
-    warehouse_serial: i64,
-    qty: &str,
-) -> Result<(), String> {
-    manufacture_into_warehouse(ctx, sa_ctrl, qty, warehouse_serial, "SA-CTRL").await?;
-    manufacture_into_warehouse(ctx, sa_prop, qty, warehouse_serial, "SA-PROP").await?;
-    Ok(())
-}
+// async fn ensure_pilot_sas_stocked(
+//     ctx: &TestContext,
+//     sa_ctrl: impl std::fmt::Display,
+//     sa_prop: impl std::fmt::Display,
+//     warehouse_serial: i64,
+//     qty: &str,
+// ) -> Result<(), String> {
+//     manufacture_into_warehouse(ctx, sa_ctrl, qty, warehouse_serial, "SA-CTRL").await?;
+//     manufacture_into_warehouse(ctx, sa_prop, qty, warehouse_serial, "SA-PROP").await?;
+//     Ok(())
+// }
 
 #[tokio::test]
 async fn manufacturing_flow() -> E2eResult<()> {
@@ -1257,8 +1257,6 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
         emp_rows.len() >= 2,
         "need ≥2 employees for team timesheet — run e2e_02 first"
     );
-    let emp1 = extract_uuid(&emp_rows[0], &["uuid"]).map_err(|e| e.to_string())?;
-    let emp2 = extract_uuid(&emp_rows[1], &["uuid"]).map_err(|e| e.to_string())?;
 
     // FG product + open or any production order
     let (s, inv) = ctx
