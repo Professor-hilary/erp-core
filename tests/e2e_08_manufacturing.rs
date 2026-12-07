@@ -241,6 +241,143 @@ async fn manufacture_into_warehouse(
     Ok(())
 }
 
+
+/// Applied labour from routing ops: sum(min_per_unit * qty / 60 * labor_rate_hr).
+fn expected_applied_labor_from_routing(
+    ops: &[serde_json::Value],
+    labor_rate_by_wc: &std::collections::HashMap<String, f64>,
+    qty: f64,
+) -> f64 {
+    ops.iter()
+        .map(|op| {
+            let wc = op["wc"]
+                .as_str()
+                .or_else(|| op["work_center"].as_str())
+                .unwrap_or("");
+            let minutes = op["min_per_unit"]
+                .as_f64()
+                .or_else(|| op["run_time_minutes"].as_f64())
+                .unwrap_or(0.0);
+            let rate = labor_rate_by_wc.get(wc).copied().unwrap_or(0.0);
+            minutes * qty / 60.0 * rate
+        })
+        .sum()
+}
+
+fn expected_routing_hours(ops: &[serde_json::Value], qty: f64) -> f64 {
+    ops.iter()
+        .map(|op| {
+            let minutes = op["min_per_unit"]
+                .as_f64()
+                .or_else(|| op["run_time_minutes"].as_f64())
+                .unwrap_or(0.0);
+            minutes * qty / 60.0
+        })
+        .sum()
+}
+
+fn labor_rate_map(work_centers: &[product_line::ExpandedWorkCenter]) -> std::collections::HashMap<String, f64> {
+    work_centers
+        .iter()
+        .map(|wc| (wc.code.clone(), wc.labor_rate_hr.unwrap_or(0.0)))
+        .collect()
+}
+
+/// Create active product-line BOMs in build order (idempotent via already_exists).
+async fn ensure_active_product_line_boms(
+    ctx: &TestContext,
+    inv: &serde_json::Value,
+) -> Result<(), String> {
+    let line = product_line::active();
+    let boms = product_line::expand_boms(&line);
+    let build_order = product_line::build_order(&line);
+    let sku_uuid = inventory_uuid_map(inv)?;
+    let mut bom_uuid_by_output: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut bom_count = 0usize;
+
+    for sku in &build_order {
+        let Some(bom) = boms.iter().find(|b| &b.output_sku == sku) else {
+            continue;
+        };
+        let product_uuid = required_item_uuid(&sku_uuid, sku)?;
+        let mut lines = Vec::new();
+        for (idx, component) in bom.lines.iter().enumerate() {
+            let component_uuid = required_item_uuid(&sku_uuid, &component.component_sku)?;
+            let scrap_factor = 1.0 + component.scrap_pct.unwrap_or(0.0) / 100.0;
+            let mut line_payload = json!({
+                "line_number": idx + 1,
+                "component_item_uuid": component_uuid,
+                "quantity_per": format!("{:.6}", component.qty_per),
+                "uom": "EA",
+                "scrap_factor": format!("{scrap_factor:.6}"),
+                "is_phantom": false
+            });
+            if let Some(child_bom_uuid) = bom_uuid_by_output.get(&component.component_sku) {
+                line_payload["child_bom_uuid"] = json!(child_bom_uuid);
+            }
+            lines.push(line_payload);
+        }
+        let bom_code = format!("BOM-{}", bom.output_sku);
+        let (s, body) = ctx
+            .client
+            .post(
+                "/api/manufacturing/create/bom",
+                json!({
+                    "header": {
+                        "bom_code": bom_code,
+                        "product_item_uuid": product_uuid,
+                        "description": format!("Product-line BOM for {}", bom.output_sku),
+                        "revision": "1",
+                        "is_default": true,
+                        "is_active": true
+                    },
+                    "lines": lines
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if ok(s) {
+            let bom_uuid = extract_uuid(&body, &["data", "header", "uuid"])
+                .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
+                .map_err(|e| e.to_string())?;
+            bom_uuid_by_output.insert(bom.output_sku.clone(), bom_uuid.to_string());
+            bom_count += 1;
+            println!("✓ BOM {} created", bom.output_sku);
+        } else if already_exists(s, &body) {
+            println!("· BOM {} already exists", bom.output_sku);
+            bom_count += 1;
+        } else {
+            return Err(format!("create BOM {}: {s} {body}", bom.output_sku));
+        }
+    }
+    println!("✓ product-line BOMs ready count={bom_count}");
+    Ok(())
+}
+
+/// Stock every SA in the active build order (before FG) into WH.
+async fn stock_build_order_sas(
+    ctx: &TestContext,
+    inv: &serde_json::Value,
+    warehouse_serial: i64,
+    qty: &str,
+    fg_sku: &str,
+) -> Result<(), String> {
+    let line = product_line::active();
+    let build_order = product_line::build_order(&line);
+    let sku_uuid = inventory_uuid_map(inv)?;
+    for sku in &build_order {
+        if sku == fg_sku || !sku.starts_with("SA-") {
+            continue;
+        }
+        let product_uuid = required_item_uuid(&sku_uuid, sku)?;
+        manufacture_into_warehouse(ctx, product_uuid, qty, warehouse_serial, sku)
+            .await
+            .map_err(|e| format!("stock subassembly {sku}: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Ensure engine-product SAs exist in WH-RM before parent material issue.
 async fn ensure_pilot_sas_stocked(
     ctx: &TestContext,
@@ -640,19 +777,22 @@ async fn manufacturing_flow() -> E2eResult<()> {
     println!("✓ repeat full issue rejected or no-op");
 
     // =========================================================================
-    // 7. Apply direct labor — certify amount (unified std-hours formula)
-    //    hours = (setup + run * qty) / 60   (setup once per order, run per unit)
-    //    WC-ASSY:  (15+30*10)/60 * 15000 = 5.25h × 15000 = 78750
-    //    WC-FINISH:(10+20*10)/60 * 12000 = 3.50h × 12000 = 42000
-    //    Total applied labour = 120750
+    // 7–8. Apply DL + predetermined OH — expectations from active fixture routing
     // =========================================================================
+    let rate_map = labor_rate_map(&work_centers);
+    let expected_applied_labor =
+        expected_applied_labor_from_routing(&fg_routing.ops, &rate_map, 10.0);
+    let expected_routing_hours = expected_routing_hours(&fg_routing.ops, 10.0);
+    // OH rate from the period rate created above: 12_000_000 / 800 = 15_000 per hour
+    let expected_applied_oh = expected_routing_hours * 15_000.0;
+
     let (s, body) = ctx
         .client
         .post(
             "/api/manufacturing/apply/direct/labor",
             json!({
                 "production_order_uuid": po_uuid,
-                "reference": "DL-ASSY-FINISH-10-engine-product"
+                "reference": format!("DL-{fg_sku}-10")
             }),
         )
         .await
@@ -660,16 +800,12 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert!(ok(s), "apply direct labor: {s} {body}");
     let labor_amt = dec(&body["data"]["amount"]);
     if labor_amt > 0.0 {
-        assert_approx(labor_amt, 120_750.0, 1.0, "applied direct labour");
-        println!("✓ direct labor applied amount={labor_amt}");
+        assert_approx(labor_amt, expected_applied_labor, 1.0, "applied direct labour");
+        println!("✓ direct labor applied amount={labor_amt} (expected {expected_applied_labor:.4})");
     } else {
         println!("✓ direct labor applied (amount not in response body)");
     }
 
-    // =========================================================================
-    // 8. Predetermined OH from routing (no free-form base_hours under standard)
-    //    ASSY DirectLaborHours: (15+30)*10/60 = 7.5h × 15000 OH rate = 112500
-    // =========================================================================
     let (s, body) = ctx
         .client
         .post(
@@ -684,8 +820,8 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert!(ok(s), "apply overhead: {s} {body}");
     let oh_amt = dec(&body["data"]["amount"]);
     if oh_amt > 0.0 {
-        assert_approx(oh_amt, 112_500.0, 1.0, "applied overhead from routing hours");
-        println!("✓ applied overhead amount={oh_amt}");
+        assert_approx(oh_amt, expected_applied_oh, 1.0, "applied overhead from routing hours");
+        println!("✓ applied overhead amount={oh_amt} (expected {expected_applied_oh:.4})");
     } else {
         println!("✓ applied overhead (predetermined)");
     }
@@ -954,11 +1090,7 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
     assert!(ok(s), "create partial PO: {s} {body}");
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
 
-    let sa_ctrl =
-        extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
-    let sa_prop =
-        extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
-    ensure_pilot_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "4")
+    stock_build_order_sas(&ctx, &inv, warehouse_serial, "4", &fg_sku)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -1478,6 +1610,16 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
     assert!(ok(s), "create PO: {s} {body}");
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
 
+    let line = product_line::active();
+    let work_centers = product_line::expand_work_centers(&line);
+    let rate_map = labor_rate_map(&work_centers);
+    let fg_routing = product_line::expand_routings(&line)
+        .into_iter()
+        .find(|r| r.item_sku == fg_sku)
+        .ok_or_else(|| format!("no routing for {fg_sku}"))?;
+    let expected_applied =
+        expected_applied_labor_from_routing(&fg_routing.ops, &rate_map, 10.0);
+
     let (s, body) = ctx
         .client
         .post(
@@ -1495,7 +1637,7 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "summary after apply: {s} {sum0}");
     let applied = dec(sum0["data"].get("applied_labour").unwrap_or(&json!(0)));
-    assert_approx(applied, 120_750.0, 1.0, "applied labour qty10 routing");
+    assert_approx(applied, expected_applied, 1.0, "applied labour qty10 routing");
     println!("✓ applied labour={applied}");
 
     let (s, cats) = ctx
@@ -1576,9 +1718,10 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
     let applied = dec(sum["data"].get("applied_labour").unwrap_or(&json!(0)));
     let actual = dec(sum["data"].get("actual_labour").unwrap_or(&json!(0)));
     let cost_var = dec(sum["data"].get("labour_cost_variance").unwrap_or(&json!(0)));
-    assert_approx(applied, 120_750.0, 1.0, "applied still 120750");
+    assert_approx(applied, expected_applied, 1.0, "applied still from routing");
     assert_approx(actual, 135_000.0, 1.0, "actual 9h×15k");
-    assert_approx(cost_var, 14_250.0, 1.0, "labour variance actual-std (135k-120.75k)");
+    let expected_var = 135_000.0 - expected_applied;
+    assert_approx(cost_var, expected_var, 1.0, "labour variance actual-std");
     println!("✓ std+actual applied={applied} actual={actual} variance={cost_var}");
 
     let (s, var) = ctx
@@ -2216,56 +2359,9 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
     let emp2 = extract_uuid(&emp_rows[1], &["uuid"]).map_err(|e| e.to_string())?;
 
     // Self-contained: may run before manufacturing_flow (alphabetical / parallel)
-    let mcu = extract_uuid(find_item(&inv, "MCU-STM32")?, &["uuid"]).map_err(|e| e.to_string())?;
-    let imu = extract_uuid(find_item(&inv, "IMU-9DOF")?, &["uuid"]).map_err(|e| e.to_string())?;
-    let bat = extract_uuid(find_item(&inv, "BAT-4S5AH")?, &["uuid"]).map_err(|e| e.to_string())?;
-    let pcb = extract_uuid(find_item(&inv, "PCB-CTRL-V1")?, &["uuid"]).map_err(|e| e.to_string())?;
-    let frm = extract_uuid(find_item(&inv, "FRM-GROUND")?, &["uuid"]).map_err(|e| e.to_string())?;
-
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/routing/workcenter",
-            json!({
-                "code": "WC-ASSY",
-                "name": "Assembly",
-                "labor_rate": "15000",
-                "allocation_base": "DirectLaborHours",
-                "department_code": "Production"
-            }),
-        )
+    ensure_active_product_line_boms(&ctx, &inv)
         .await
         .map_err(|e| e.to_string())?;
-    assert!(ok(s) || already_exists(s, &body), "work center: {s} {body}");
-
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/bom",
-            json!({
-                "header": {
-                    "bom_code": "BOM-FG-ACTUAL-E2E-v1",
-                    "product_item_uuid": fg_uuid,
-                    "description": "Minimal FG BOM for actual-costing completion e2e",
-                    "revision": "1",
-                    "is_default": true,
-                    "is_active": true
-                },
-                "lines": [
-                    {"line_number": 1, "component_item_uuid": mcu, "quantity_per": "1", "uom": "pc", "scrap_factor": "1.0"},
-                    {"line_number": 2, "component_item_uuid": imu, "quantity_per": "1", "uom": "pc", "scrap_factor": "1.0"},
-                    {"line_number": 3, "component_item_uuid": pcb, "quantity_per": "1", "uom": "pc", "scrap_factor": "1.0"},
-                    {"line_number": 4, "component_item_uuid": bat, "quantity_per": "1", "uom": "pc", "scrap_factor": "1.0"},
-                    {"line_number": 5, "component_item_uuid": frm, "quantity_per": "1", "uom": "pc", "scrap_factor": "1.0"}
-                ]
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(
-        ok(s) || already_exists(s, &body),
-        "ensure FG BOM for actual completion: {s} {body}"
-    );
     println!("✓ FG BOM ready for actual-completion PO");
 
     let order_no = format!(
@@ -2293,11 +2389,7 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     println!("✓ actual-path PO {po_uuid}");
 
-    let sa_ctrl =
-        extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
-    let sa_prop =
-        extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
-    ensure_pilot_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "1")
+    stock_build_order_sas(&ctx, &inv, warehouse_serial, "1", &fg_sku)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -2574,91 +2666,11 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
         }
     }
 
-    let mcu = extract_uuid(find_item(&inv, "MCU-STM32")?, &["uuid"]).map_err(|e| e.to_string())?;
-    let imu = extract_uuid(find_item(&inv, "IMU-9DOF")?, &["uuid"]).map_err(|e| e.to_string())?;
-    let bat = extract_uuid(find_item(&inv, "BAT-4S5AH")?, &["uuid"]).map_err(|e| e.to_string())?;
-    let pcb = extract_uuid(find_item(&inv, "PCB-CTRL-V1")?, &["uuid"]).map_err(|e| e.to_string())?;
-    let frm = extract_uuid(find_item(&inv, "FRM-GROUND")?, &["uuid"]).map_err(|e| e.to_string())?;
-
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/routing/workcenter",
-            json!({
-                "code": "WC-ASSY",
-                "name": "Assembly",
-                "labor_rate": "15000",
-                "allocation_base": "DirectLaborHours",
-                "department_code": "Production"
-            }),
-        )
+    ensure_active_product_line_boms(&ctx, &inv)
         .await
         .map_err(|e| e.to_string())?;
-    assert!(ok(s) || already_exists(s, &body), "work center: {s} {body}");
+    println!("✓ FG BOM ready for normal-completion PO");
 
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/bom",
-            json!({
-                "header": {
-                    "bom_code": "BOM-FG-NORMAL-E2E-v1",
-                    "product_item_uuid": fg_uuid,
-                    "description": "Minimal FG BOM for normal-costing completion e2e",
-                    "revision": "1",
-                    "is_default": true,
-                    "is_active": true
-                },
-                "lines": [
-                    {"line_number": 1, "component_item_uuid": mcu, "quantity_per": "1", "uom": "pc", "scrap_factor": "1.0"},
-                    {"line_number": 2, "component_item_uuid": imu, "quantity_per": "1", "uom": "pc", "scrap_factor": "1.0"},
-                    {"line_number": 3, "component_item_uuid": pcb, "quantity_per": "1", "uom": "pc", "scrap_factor": "1.0"},
-                    {"line_number": 4, "component_item_uuid": bat, "quantity_per": "1", "uom": "pc", "scrap_factor": "1.0"},
-                    {"line_number": 5, "component_item_uuid": frm, "quantity_per": "1", "uom": "pc", "scrap_factor": "1.0"}
-                ]
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s) || already_exists(s, &body), "BOM: {s} {body}");
-
-    // Overhead rate for applied OH
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/overhead-rate",
-            json!({
-                "period_start": "2026-01-01",
-                "period_end": "2026-12-31",
-                "allocation_base": "DirectLaborHours",
-                "estimated_overhead": "12000000",
-                "estimated_base": "800",
-                "department_code": "Production",
-                "is_active": true
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s) || already_exists(s, &body), "overhead rate: {s} {body}");
-
-    let (s, emps) = ctx
-        .client
-        .get("/api/workforce/list/employees")
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "employees: {s}");
-    let emp_rows = emps["data"].as_array().cloned().unwrap_or_default();
-    assert!(emp_rows.len() >= 2);
-    let emp1 = extract_uuid(&emp_rows[0], &["uuid"]).map_err(|e| e.to_string())?;
-    let emp2 = extract_uuid(&emp_rows[1], &["uuid"]).map_err(|e| e.to_string())?;
-
-    let order_no = format!(
-        "PO-NRM-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis()
-    );
     let (s, body) = ctx
         .client
         .post(
@@ -2677,11 +2689,7 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     println!("✓ normal-path PO {po_uuid}");
 
-    let sa_ctrl =
-        extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
-    let sa_prop =
-        extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
-    ensure_pilot_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "1")
+    stock_build_order_sas(&ctx, &inv, warehouse_serial, "1", &fg_sku)
         .await
         .map_err(|e| e.to_string())?;
 
