@@ -2,15 +2,44 @@
   "meta": {
     "id": "cargo_mule",
     "name": "CargoMule site delivery robot",
+    "version": "1.0.0",
     "currency": "UGX",
-    "description": "Legacy pilot product \u2014 data-driven, not hardcoded in tests"
+    "fiscal_period": {
+      "start": "2026-01-01",
+      "end": "2026-12-31"
+    },
+    "conventions": {
+      "templates": "Codes containing {axis} expand over variants. 'expand' lists the axes to expand.",
+      "bom_line": "[component, qty_per_parent, optional scrap_pct]",
+      "std_cost": "Standard cost in meta.currency per UoM. 'rollup' = computed from BOM + routing.",
+      "assumptions": "Engine product-line fixture for manufacturing certs; values are seed data, not commercial quotes."
+    },
+    "description": "Engine product line — same schema as chiefalry_phone; different SKUs and rates."
   },
   "scale": {
-    "default": 1.0,
     "min": 0.1,
     "max": 1.0,
+    "default": 1.0,
     "distribution": "fixed",
-    "rules": {}
+    "seed_env": "E2E_SEED",
+    "log_seed_at_start": false,
+    "base": {
+      "annual_units": 500,
+      "headcount": 11
+    },
+    "rules": {
+      "units": "annual_units x SCALE",
+      "headcount": "fixed for engine certs"
+    }
+  },
+  "calendar": {
+    "fiscal_year_start_month": 1
+  },
+  "variants": {
+    "storage": {},
+    "color": {},
+    "finished_goods_pattern": null,
+    "note": "CargoMule has no storage/color variants; maps present for schema parity."
   },
   "demand_plan": {
     "annual_units_at_scale_1": 500,
@@ -37,6 +66,7 @@
     "expected_asp_usd": 0,
     "expected_gross_margin_pct": 40
   },
+  "capital": {},
   "warehouses": [
     {
       "code": "WH-RM",
@@ -51,20 +81,41 @@
       "name": "WIP"
     }
   ],
+  "departments": [
+    {
+      "code": "Production",
+      "name": "Production",
+      "share": 1.0,
+      "min_headcount": 2
+    }
+  ],
+  "payroll": {},
   "work_centers": [
     {
       "code": "WC-ASSY",
       "name": "Assembly Bench",
       "dept": "Production",
-      "labour_rate_hr": 15000
+      "labour_rate_hr": 15000,
+      "overhead_rate_hr": 0,
+      "first_pass_yield": 0.98
     },
     {
       "code": "WC-FINISH",
       "name": "Finishing Station",
       "dept": "Production",
-      "labour_rate_hr": 12000
+      "labour_rate_hr": 12000,
+      "overhead_rate_hr": 0,
+      "first_pass_yield": 0.98
     }
   ],
+  "rework_policy": {
+    "enabled": true,
+    "max_rework_cycles": 1,
+    "scrap_accounts": {
+      "material": "550100",
+      "labour": "550200"
+    }
+  },
   "vendors": [
     {
       "code": "V-ROBOT-RM",
@@ -72,16 +123,9 @@
       "terms_days": 30
     }
   ],
-  "customers": [
-    {
-      "code": "C-ROBOT-DIST",
-      "name": "Robotics distributor",
-      "kind": "distributor",
-      "share": 1.0,
-      "terms_days": 30,
-      "rebate_pct": 0
-    }
-  ],
+  "landed_cost": {
+    "enabled": false
+  },
   "items": [
     {
       "code": "MCU-STM32",
@@ -91,6 +135,7 @@
       "uom": "pc",
       "std_cost": 45000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 50,
       "tracking": "none"
     },
@@ -102,6 +147,7 @@
       "uom": "pc",
       "std_cost": 28000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 40,
       "tracking": "none"
     },
@@ -113,6 +159,7 @@
       "uom": "pc",
       "std_cost": 55000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 30,
       "tracking": "none"
     },
@@ -124,6 +171,7 @@
       "uom": "pc",
       "std_cost": 35000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 40,
       "tracking": "none"
     },
@@ -135,6 +183,7 @@
       "uom": "pc",
       "std_cost": 42000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 40,
       "tracking": "none"
     },
@@ -146,6 +195,7 @@
       "uom": "pc",
       "std_cost": 180000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 20,
       "tracking": "none"
     },
@@ -157,6 +207,7 @@
       "uom": "pc",
       "std_cost": 25000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 30,
       "tracking": "none"
     },
@@ -168,6 +219,7 @@
       "uom": "pc",
       "std_cost": 220000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 20,
       "tracking": "none"
     },
@@ -179,6 +231,7 @@
       "uom": "pc",
       "std_cost": 12000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 40,
       "tracking": "none"
     },
@@ -190,6 +243,7 @@
       "uom": "pc",
       "std_cost": 15000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 30,
       "tracking": "none"
     },
@@ -201,6 +255,7 @@
       "uom": "kit",
       "std_cost": 8000,
       "vendor": "V-ROBOT-RM",
+      "lead_days": 14,
       "moq": 50,
       "tracking": "none"
     },
@@ -210,6 +265,7 @@
       "type": "SA",
       "cat": "SA",
       "uom": "pc",
+      "std_cost": null,
       "tracking": "none"
     },
     {
@@ -218,6 +274,7 @@
       "type": "SA",
       "cat": "SA",
       "uom": "pc",
+      "std_cost": null,
       "tracking": "none"
     },
     {
@@ -226,6 +283,7 @@
       "type": "FG",
       "cat": "FG",
       "uom": "pc",
+      "std_cost": null,
       "tracking": "none"
     }
   ],
@@ -234,83 +292,70 @@
       "output": "SA-CTRL-CORE",
       "qty": 1,
       "lines": [
-        {
-          "component": "MCU-STM32",
-          "qty": 1,
-          "scrap_pct": 0
-        },
-        {
-          "component": "MCU-ESP32",
-          "qty": 1,
-          "scrap_pct": 0
-        },
-        {
-          "component": "IMU-9DOF",
-          "qty": 1,
-          "scrap_pct": 0
-        },
-        {
-          "component": "PCB-CTRL-V1",
-          "qty": 1,
-          "scrap_pct": 0
-        }
+        [
+          "MCU-STM32",
+          1
+        ],
+        [
+          "MCU-ESP32",
+          1
+        ],
+        [
+          "IMU-9DOF",
+          1
+        ],
+        [
+          "PCB-CTRL-V1",
+          1
+        ]
       ]
     },
     {
       "output": "SA-PROP-GROUND",
       "qty": 1,
       "lines": [
-        {
-          "component": "MTR-BLDC",
-          "qty": 2,
-          "scrap_pct": 0
-        },
-        {
-          "component": "ESC-40A",
-          "qty": 2,
-          "scrap_pct": 0
-        },
-        {
-          "component": "FRM-GROUND",
-          "qty": 1,
-          "scrap_pct": 0
-        }
+        [
+          "MTR-BLDC",
+          2
+        ],
+        [
+          "ESC-40A",
+          2
+        ],
+        [
+          "FRM-GROUND",
+          1
+        ]
       ]
     },
     {
       "output": "FG-CARGO-MULE",
       "qty": 1,
       "lines": [
-        {
-          "component": "SA-CTRL-CORE",
-          "qty": 1,
-          "scrap_pct": 0
-        },
-        {
-          "component": "SA-PROP-GROUND",
-          "qty": 1,
-          "scrap_pct": 0
-        },
-        {
-          "component": "BAT-4S5AH",
-          "qty": 1,
-          "scrap_pct": 0
-        },
-        {
-          "component": "SENS-US",
-          "qty": 2,
-          "scrap_pct": 0
-        },
-        {
-          "component": "CBL-HARN",
-          "qty": 1,
-          "scrap_pct": 0
-        },
-        {
-          "component": "FST-KIT",
-          "qty": 2,
-          "scrap_pct": 0
-        }
+        [
+          "SA-CTRL-CORE",
+          1
+        ],
+        [
+          "SA-PROP-GROUND",
+          1
+        ],
+        [
+          "BAT-4S5AH",
+          1
+        ],
+        [
+          "SENS-US",
+          2
+        ],
+        [
+          "CBL-HARN",
+          1
+        ],
+        [
+          "FST-KIT",
+          2
+        ]
       ]
     }
   ],
@@ -331,6 +376,33 @@
       ]
     }
   ],
+  "fixed_assets": [],
+  "depreciation": {},
+  "plant_overheads": [],
+  "admin_overheads": [],
+  "costing": {
+    "method": "standard",
+    "policy": "standard"
+  },
+  "customers": [
+    {
+      "code": "C-ROBOT-DIST",
+      "name": "Robotics distributor",
+      "kind": "distributor",
+      "share": 1.0,
+      "terms_days": 30,
+      "rebate_pct": 0
+    }
+  ],
+  "sales_terms": {
+    "output_vat_pct": 18,
+    "markup_pct_default": 40
+  },
+  "simulation": {},
+  "assertions": [
+    "trial_balance_ok",
+    "fg_completed_qty"
+  ],
   "pilot": {
     "build_order": [
       "SA-CTRL-CORE",
@@ -339,26 +411,5 @@
     ],
     "primary_fg": "FG-CARGO-MULE",
     "default_qty": 10
-  },
-  "plant_overheads": [],
-  "admin_overheads": [],
-  "departments": [],
-  "fixed_assets": [],
-  "payroll": {},
-  "capital": {},
-  "calendar": {},
-  "landed_cost": {},
-  "depreciation": {},
-  "costing": {
-    "method": "standard"
-  },
-  "sales_terms": {},
-  "simulation": {},
-  "assertions": [
-    "trial_balance_ok",
-    "fg_completed_qty"
-  ],
-  "variants": {
-    "axes": []
   }
 }
