@@ -2754,6 +2754,18 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
                 .and_then(|c| c["uuid"].as_str())
         })
         .map(|s| s.to_string());
+
+    let (s, emps) = ctx
+        .client
+        .get("/api/workforce/list/employees")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "employees: {s} {emps}");
+    let emp_rows = emps["data"].as_array().cloned().unwrap_or_default();
+    assert!(emp_rows.len() >= 2, "need at least two employees");
+    let emp1 = extract_uuid(&emp_rows[0], &["uuid"]).map_err(|e| e.to_string())?;
+    let emp2 = extract_uuid(&emp_rows[1], &["uuid"]).map_err(|e| e.to_string())?;
+
     if let Some(ref cu) = cat_uuid {
         let _ = ctx
             .client
