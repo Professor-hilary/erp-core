@@ -297,6 +297,8 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert!(ok(s), "list inventory: {s} {inv}");
 
     let sku_uuid = inventory_uuid_map(&inv)?;
+    let line = product_line::active();
+    let fg_sku = selected_fg();
 
 	let rms = selected_rms();
 	
@@ -2156,6 +2158,7 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
     let fg_sku = selected_fg();
     let fg = find_item(&inv, &fg_sku)?;
     let fg_uuid = extract_uuid(fg, &["uuid"]).map_err(|e| e.to_string())?;
+    
     let anchor = find_item(&inv, selected_first_rm_sku().as_str()).map_err(|e| e.to_string())?;
     let warehouse_serial = anchor["warehouse_serial"]
         .as_i64()
