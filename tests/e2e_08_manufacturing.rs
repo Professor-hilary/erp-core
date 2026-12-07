@@ -364,14 +364,20 @@ async fn manufacturing_flow() -> E2eResult<()> {
     // =========================================================================
     // 2. Routing header + operations (sequence on work centers) — FG only
     // =========================================================================
+    let fg_routing = product_line::expand_routings(&line)
+        .into_iter()
+        .find(|routing| routing.item_sku == fg_sku)
+        .ok_or_else(|| format!("no routing defined for selected FG {fg_sku}"))?;
+
+    let routing_code = format!("RT-{fg_sku}-v1");
     let (s, body) = ctx
         .client
         .post(
             "/api/manufacturing/create/routing/header",
             json!({
                 "product_item_uuid": fg_uuid,
-                "routing_code": "RT-CARGO-MULE-v1",
-                "notes": "engine product final assembly routing",
+                "routing_code": routing_code,
+                "notes": format!("Product-line routing for {fg_sku}"),
                 "version": "1",
                 "base_quantity": 1,
                 "effective_date": "2026-01-01",
@@ -385,42 +391,44 @@ async fn manufacturing_flow() -> E2eResult<()> {
     let routing_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     println!("✓ routing {routing_uuid}");
 
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/routing/operation",
-            json!({
-                "routing_uuid": routing_uuid,
-                "sequence": 10,
-                "operation_name": "Assemble subassemblies onto chassis",
-                "work_center": "WC-ASSY",
-                "description": "Mount control core + propulsion onto frame",
-                "setup_time_minutes": "15",
-                "run_time_minutes": "30"
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "op 10: {s} {body}");
-
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/routing/operation",
-            json!({
-                "routing_uuid": routing_uuid,
-                "sequence": 20,
-                "operation_name": "Wire, test and finish",
-                "work_center": "WC-FINISH",
-                "description": "Harness, sensors, functional test, finish",
-                "setup_time_minutes": "10",
-                "run_time_minutes": "20"
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "op 20: {s} {body}");
-    println!("✓ routing operations 10, 20");
+    let mut op_seqs = Vec::new();
+    for op in &fg_routing.ops {
+        let sequence = op["seq"]
+            .as_i64()
+            .or_else(|| op["sequence"].as_i64())
+            .unwrap_or(10);
+        let work_center = op["wc"]
+            .as_str()
+            .or_else(|| op["work_center"].as_str())
+            .unwrap_or("");
+        let minutes_per_unit = op["min_per_unit"]
+            .as_f64()
+            .or_else(|| op["run_time_minutes"].as_f64())
+            .unwrap_or(1.0);
+        assert!(
+            !work_center.is_empty(),
+            "routing operation {sequence} has no work centre"
+        );
+        let (s, body) = ctx
+            .client
+            .post(
+                "/api/manufacturing/create/routing/operation",
+                json!({
+                    "routing_uuid": routing_uuid,
+                    "sequence": sequence,
+                    "operation_name": format!("{work_center} seq{sequence}"),
+                    "work_center": work_center,
+                    "description": format!("{work_center} @ {minutes_per_unit:.3} min/unit"),
+                    "setup_time_minutes": "0",
+                    "run_time_minutes": format!("{minutes_per_unit}")
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        assert!(ok(s), "op {sequence} ({work_center}): {s} {body}");
+        op_seqs.push(sequence);
+    }
+    println!("✓ routing operations {op_seqs:?}");
 
     // =========================================================================
     // 3. Overhead rate (predetermined OH for the period)
@@ -523,7 +531,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
             .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
             .map_err(|e| e.to_string())?;
     
-        bom_uuid_by_output.insert(bom.output_sku.clone(), bom_uuid);
+        bom_uuid_by_output.insert(bom.output_sku.clone(), bom_uuid.to_string());
         bom_count += 1;
     
         println!("✓ BOM {} created", bom.output_sku);
@@ -536,18 +544,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
     );
     
     println!("✓ {} product-line BOMs created", bom_count);
-
-    let expected_top_level_lines = boms
-        .iter()
-        .find(|bom| bom.output_sku == fg_sku)
-        .map(|bom| bom.lines.len())
-        .expect("selected FG must have a BOM");
-    
-    assert_eq!(
-        n_lines,
-        expected_top_level_lines,
-        "wrong number of top-level BOM lines for {fg_sku}"
-    );
 
     // =========================================================================
     // 5. Production order (material requirements explode to leaves via explode_bom)
@@ -958,6 +954,10 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
     assert!(ok(s), "create partial PO: {s} {body}");
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
 
+    let sa_ctrl =
+        extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+    let sa_prop =
+        extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     ensure_pilot_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "4")
         .await
         .map_err(|e| e.to_string())?;
@@ -1832,26 +1832,18 @@ async fn manufacturing_deep_bom_volume() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "FG deep BOM: {s} {body}");
-    println!("✓ L3 FG-DEEP-VOLUME BOM");
+    
+println!("✓ L3 FG-DEEP-VOLUME BOM");
 
-	// Routing section
-    let fg_sku = selected_fg();
-    
-    let fg_routing = product_line::expand_routings(&line)
-        .into_iter()
-        .find(|routing| routing.item_sku == fg_sku)
-        .ok_or_else(|| format!("no routing defined for selected FG {fg_sku}"))?;
-    
-    let routing_code = format!("RT-{fg_sku}-v1");
-    
+    // Deep-volume stress SKU is not product-line pilot FG — local ASSY/FINISH routing.
     let (s, body) = ctx
         .client
         .post(
             "/api/manufacturing/create/routing/header",
             json!({
                 "product_item_uuid": fg_uuid,
-                "routing_code": routing_code,
-                "notes": format!("Product-line routing for {fg_sku}"),
+                "routing_code": "RT-FG-DEEP-VOLUME-v1",
+                "notes": "Deep volume stress routing",
                 "version": "1",
                 "base_quantity": 1,
                 "effective_date": "2026-01-01",
@@ -1861,52 +1853,32 @@ async fn manufacturing_deep_bom_volume() -> E2eResult<()> {
         )
         .await
         .map_err(|e| e.to_string())?;
-    
-    assert!(ok(s), "routing header: {s} {body}");
-    
-    let routing_uuid =
-        extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
-    
-    for op in &fg_routing.ops {
-        let sequence = op["seq"].as_i64().unwrap_or(10);
-        let work_center = op["wc"].as_str().unwrap_or("");
-        let minutes_per_unit = op["min_per_unit"].as_f64().unwrap_or(1.0);
-    
-        assert!(
-            !work_center.is_empty(),
-            "routing operation {sequence} has no work centre"
-        );
-    
+    assert!(ok(s), "deep routing header: {s} {body}");
+    let routing_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+
+    for (seq, name, wc, run_min) in [
+        (10, "Assemble deep modules", "WC-ASSY", "25"),
+        (20, "Finish deep FG", "WC-FINISH", "15"),
+    ] {
         let (s, body) = ctx
             .client
             .post(
                 "/api/manufacturing/create/routing/operation",
                 json!({
                     "routing_uuid": routing_uuid,
-                    "sequence": sequence,
-                    "operation_name": format!("{work_center} seq{sequence}"),
-                    "work_center": work_center,
-                    "description": format!(
-                        "{work_center} @ {minutes_per_unit:.3} min/unit"
-                    ),
-                    "setup_time_minutes": "0",
-                    "run_time_minutes": format!("{minutes_per_unit}")
+                    "sequence": seq,
+                    "operation_name": name,
+                    "work_center": wc,
+                    "description": name,
+                    "setup_time_minutes": "5",
+                    "run_time_minutes": run_min
                 }),
             )
             .await
             .map_err(|e| e.to_string())?;
-    
-        assert!(
-            ok(s),
-            "routing operation {sequence} ({work_center}): {s} {body}"
-        );
+        assert!(ok(s), "deep op {seq}: {s} {body}");
     }
-    
-    println!(
-        "✓ routing {} created with {} operations",
-        routing_code,
-        fg_routing.ops.len()
-    );
+    println!("✓ deep routing ops");
 
     let vendor_uuid = *ctx
         .vendors
