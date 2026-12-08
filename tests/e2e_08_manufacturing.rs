@@ -283,6 +283,53 @@ fn labor_rate_map(work_centers: &[product_line::ExpandedWorkCenter]) -> std::col
         .collect()
 }
 
+async fn ensure_product_line_work_centers(
+    ctx: &TestContext,
+    line: &product_line::ProductLine,
+) -> Result<(), String> {
+    let work_centers = product_line::expand_work_centers(line);
+
+    assert!(
+        !work_centers.is_empty(),
+        "product {} must define work centres",
+        line.meta.id
+    );
+
+    for wc in &work_centers {
+        let (status, body) = ctx
+            .client
+            .post(
+                "/api/manufacturing/create/routing/workcenter",
+                json!({
+                    "code": wc.code,
+                    "name": wc.name,
+                    "labor_rate": format!(
+                        "{:.4}",
+                        wc.labor_rate_hr.unwrap_or(0.0)
+                    ),
+                    "allocation_base": "DirectLaborHours",
+                    "department_code": wc.department.as_deref().unwrap_or("")
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        assert!(
+            ok(status) || already_exists(status, &body),
+            "work centre {} creation failed: {status} {body}",
+            wc.code
+        );
+    }
+
+    println!(
+        "✓ product {} work centres ready: {}",
+        line.meta.id,
+        work_centers.len()
+    );
+
+    Ok(())
+}
+
 /// Create active product-line BOMs in build order (idempotent via already_exists).
 async fn ensure_active_product_line_boms(
     ctx: &TestContext,
@@ -472,32 +519,34 @@ async fn manufacturing_flow() -> E2eResult<()> {
         !work_centers.is_empty(),
         "active product line must define work centres"
     );
+    let line = product_line::active();
+    ensure_product_line_work_centers(&ctx, &line).await?;
     
-    for wc in &work_centers {
-        let (s, body) = ctx
-            .client
-            .post(
-                "/api/manufacturing/create/routing/workcenter",
-                json!({
-                    "code": wc.code,
-                    "name": wc.name,
-                    "labor_rate": format!(
-                        "{:.4}",
-                        wc.labor_rate_hr.unwrap_or(0.0)
-                    ),
-                    "allocation_base": "DirectLaborHours",
-                    "department_code": wc.department.as_deref().unwrap_or("")
-                }),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-    
-        assert!(
-            ok(s) || already_exists(s, &body),
-            "work centre {} creation failed: {s} {body}",
-            wc.code
-        );
-    }
+    // for wc in &work_centers {
+    //     let (s, body) = ctx
+    //         .client
+    //         .post(
+    //             "/api/manufacturing/create/routing/workcenter",
+    //             json!({
+    //                 "code": wc.code,
+    //                 "name": wc.name,
+    //                 "labor_rate": format!(
+    //                     "{:.4}",
+    //                     wc.labor_rate_hr.unwrap_or(0.0)
+    //                 ),
+    //                 "allocation_base": "DirectLaborHours",
+    //                 "department_code": wc.department.as_deref().unwrap_or("")
+    //             }),
+    //         )
+    //         .await
+    //         .map_err(|e| e.to_string())?;
+    // 
+    //     assert!(
+    //         ok(s) || already_exists(s, &body),
+    //         "work centre {} creation failed: {s} {body}",
+    //         wc.code
+    //     );
+    // }
 
     // =========================================================================
     // 2. Routing header + operations (sequence on work centers) — FG only
@@ -1819,38 +1868,42 @@ async fn manufacturing_deep_bom_volume() -> E2eResult<()> {
     );
 
     // Self-contained: deep_bom may run before manufacturing_flow alphabetically
-    for (code, name, rate, base) in [
-        ("WC-ASSY", "Assembly Bench", "15000", "DirectLaborHours"),
-        ("WC-FINISH", "Finishing Station", "12000", "MachineHours"),
-        ("WC-VOL-03", "Volume Cell 3", "10000", "DirectLaborHours"),
-        ("WC-VOL-04", "Volume Cell 4", "10000", "DirectLaborHours"),
-        ("WC-VOL-05", "Volume Cell 5", "10000", "DirectLaborHours"),
-        ("WC-VOL-06", "Volume Cell 6", "10000", "DirectLaborHours"),
-    ] {
-        let (s, body) = ctx
-            .client
-            .post(
-                "/api/manufacturing/create/routing/workcenter",
-                json!({
-                    "code": code,
-                    "name": name,
-                    "labor_rate": rate,
-                    "allocation_base": base,
-                    "department_code": "Production"
-                }),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        // 409/400 if manufacturing_flow already created ASSY/FINISH
-        assert!(
-            ok(s) || s.as_u16() == 409 || s.as_u16() == 400,
-            "wc {code}: {s} {body}"
-        );
-    }
-    println!(
-        "✓ work centres ASSY/FINISH + volume toward {}",
-        fixtures::SCALE_MFG_WORK_CENTERS
-    );
+    // for (code, name, rate, base) in [
+    //     ("WC-ASSY", "Assembly Bench", "15000", "DirectLaborHours"),
+    //     ("WC-FINISH", "Finishing Station", "12000", "MachineHours"),
+    //     ("WC-VOL-03", "Volume Cell 3", "10000", "DirectLaborHours"),
+    //     ("WC-VOL-04", "Volume Cell 4", "10000", "DirectLaborHours"),
+    //     ("WC-VOL-05", "Volume Cell 5", "10000", "DirectLaborHours"),
+    //     ("WC-VOL-06", "Volume Cell 6", "10000", "DirectLaborHours"),
+    // ] {
+    //     let (s, body) = ctx
+    //         .client
+    //         .post(
+    //             "/api/manufacturing/create/routing/workcenter",
+    //             json!({
+    //                 "code": code,
+    //                 "name": name,
+    //                 "labor_rate": rate,
+    //                 "allocation_base": base,
+    //                 "department_code": "Production"
+    //             }),
+    //         )
+    //         .await
+    //         .map_err(|e| e.to_string())?;
+    //     // 409/400 if manufacturing_flow already created ASSY/FINISH
+    //     assert!(
+    //         ok(s) || s.as_u16() == 409 || s.as_u16() == 400,
+    //         "wc {code}: {s} {body}"
+    //     );
+    // }
+    // println!(
+    //     "✓ work centres ASSY/FINISH + volume toward {}",
+    //     fixtures::SCALE_MFG_WORK_CENTERS
+    // );
+
+    // Work centres come exclusively from the active product-line JSON.
+    let line = product_line::active();
+    ensure_product_line_work_centers(&ctx, &line).await?;
 
     let mut module_bom_uuids: Vec<String> = Vec::new();
     for (mi, (mod_sku, mod_uuid)) in modules.iter().enumerate() {
