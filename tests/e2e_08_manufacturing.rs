@@ -427,19 +427,6 @@ async fn stock_build_order_sas(
     Ok(())
 }
 
-/// Ensure engine-product SAs exist in WH-RM before parent material issue.
-// async fn ensure_pilot_sas_stocked(
-//     ctx: &TestContext,
-//     sa_ctrl: impl std::fmt::Display,
-//     sa_prop: impl std::fmt::Display,
-//     warehouse_serial: i64,
-//     qty: &str,
-// ) -> Result<(), String> {
-//     manufacture_into_warehouse(ctx, sa_ctrl, qty, warehouse_serial, "SA-CTRL").await?;
-//     manufacture_into_warehouse(ctx, sa_prop, qty, warehouse_serial, "SA-PROP").await?;
-//     Ok(())
-// }
-
 #[tokio::test]
 async fn manufacturing_flow() -> E2eResult<()> {
     let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -521,36 +508,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
     );
     let line = product_line::active();
     ensure_product_line_work_centers(&ctx, &line).await?;
-    
-    // for wc in &work_centers {
-    //     let (s, body) = ctx
-    //         .client
-    //         .post(
-    //             "/api/manufacturing/create/routing/workcenter",
-    //             json!({
-    //                 "code": wc.code,
-    //                 "name": wc.name,
-    //                 "labor_rate": format!(
-    //                     "{:.4}",
-    //                     wc.labor_rate_hr.unwrap_or(0.0)
-    //                 ),
-    //                 "allocation_base": "DirectLaborHours",
-    //                 "department_code": wc.department.as_deref().unwrap_or("")
-    //             }),
-    //         )
-    //         .await
-    //         .map_err(|e| e.to_string())?;
-    // 
-    //     assert!(
-    //         ok(s) || already_exists(s, &body),
-    //         "work centre {} creation failed: {s} {body}",
-    //         wc.code
-    //     );
-    // }
-
-    // =========================================================================
-    // 2. Routing header + operations (sequence on work centers) — FG only
-    // =========================================================================
     
         // =========================================================================
         // 2. Product-line routings — every routing defined in the selected JSON
@@ -678,72 +635,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
             routings.len()
         );
     
-//     let fg_routing = product_line::expand_routings(&line)
-//         .into_iter()
-//         .find(|routing| routing.item_sku == fg_sku)
-//         .ok_or_else(|| format!("no routing defined for selected FG {fg_sku}"))?;
-// 
-//     let routing_code = format!("RT-{fg_sku}-v1");
-//     let (s, body) = ctx
-//         .client
-//         .post(
-//             "/api/manufacturing/create/routing/header",
-//             json!({
-//                 "product_item_uuid": fg_uuid,
-//                 "routing_code": routing_code,
-//                 "notes": format!("Product-line routing for {fg_sku}"),
-//                 "version": "1",
-//                 "base_quantity": 1,
-//                 "effective_date": "2026-01-01",
-//                 "status": "active",
-//                 "is_default": true
-//             }),
-//         )
-//         .await
-//         .map_err(|e| e.to_string())?;
-//     assert!(ok(s), "routing header: {s} {body}");
-//     let routing_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
-//     println!("✓ routing {routing_uuid}");
-// 
-//     let mut op_seqs = Vec::new();
-//     for op in &fg_routing.ops {
-//         let sequence = op["seq"]
-//             .as_i64()
-//             .or_else(|| op["sequence"].as_i64())
-//             .unwrap_or(10);
-//         let work_center = op["wc"]
-//             .as_str()
-//             .or_else(|| op["work_center"].as_str())
-//             .unwrap_or("");
-//         let minutes_per_unit = op["min_per_unit"]
-//             .as_f64()
-//             .or_else(|| op["run_time_minutes"].as_f64())
-//             .unwrap_or(1.0);
-//         assert!(
-//             !work_center.is_empty(),
-//             "routing operation {sequence} has no work centre"
-//         );
-//         let (s, body) = ctx
-//             .client
-//             .post(
-//                 "/api/manufacturing/create/routing/operation",
-//                 json!({
-//                     "routing_uuid": routing_uuid,
-//                     "sequence": sequence,
-//                     "operation_name": format!("{work_center} seq{sequence}"),
-//                     "work_center": work_center,
-//                     "description": format!("{work_center} @ {minutes_per_unit:.3} min/unit"),
-//                     "setup_time_minutes": "0",
-//                     "run_time_minutes": format!("{minutes_per_unit}")
-//                 }),
-//             )
-//             .await
-//             .map_err(|e| e.to_string())?;
-//         assert!(ok(s), "op {sequence} ({work_center}): {s} {body}");
-//         op_seqs.push(sequence);
-//     }
-//     println!("✓ routing operations {op_seqs:?}");
-
     // =========================================================================
     // 3. Overhead rate (predetermined OH for the period)
     // =========================================================================
@@ -882,9 +773,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
     println!("✓ production order {order_no} uuid={po_uuid}");
 
     // Stocked SA default: manufacture subassemblies into WH-RM before parent issue
-    // ensure_pilot_sas_stocked(&ctx, &sa_ctrl, &sa_prop, warehouse_serial, "10")
-    //     .await
-    //     .map_err(|e| e.to_string())?;
     for sku in &build_order {
         if sku == &fg_sku || !sku.starts_with("SA-") {
             continue;
@@ -1994,40 +1882,6 @@ async fn manufacturing_deep_bom_volume() -> E2eResult<()> {
         "need modules from e2e_03"
     );
 
-    // Self-contained: deep_bom may run before manufacturing_flow alphabetically
-    // for (code, name, rate, base) in [
-    //     ("WC-ASSY", "Assembly Bench", "15000", "DirectLaborHours"),
-    //     ("WC-FINISH", "Finishing Station", "12000", "MachineHours"),
-    //     ("WC-VOL-03", "Volume Cell 3", "10000", "DirectLaborHours"),
-    //     ("WC-VOL-04", "Volume Cell 4", "10000", "DirectLaborHours"),
-    //     ("WC-VOL-05", "Volume Cell 5", "10000", "DirectLaborHours"),
-    //     ("WC-VOL-06", "Volume Cell 6", "10000", "DirectLaborHours"),
-    // ] {
-    //     let (s, body) = ctx
-    //         .client
-    //         .post(
-    //             "/api/manufacturing/create/routing/workcenter",
-    //             json!({
-    //                 "code": code,
-    //                 "name": name,
-    //                 "labor_rate": rate,
-    //                 "allocation_base": base,
-    //                 "department_code": "Production"
-    //             }),
-    //         )
-    //         .await
-    //         .map_err(|e| e.to_string())?;
-    //     // 409/400 if manufacturing_flow already created ASSY/FINISH
-    //     assert!(
-    //         ok(s) || s.as_u16() == 409 || s.as_u16() == 400,
-    //         "wc {code}: {s} {body}"
-    //     );
-    // }
-    // println!(
-    //     "✓ work centres ASSY/FINISH + volume toward {}",
-    //     fixtures::SCALE_MFG_WORK_CENTERS
-    // );
-
     // Work centres come exclusively from the active product-line JSON.
     let line = product_line::active();
     ensure_product_line_work_centers(&ctx, &line).await?;
@@ -3066,4 +2920,3 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
     let _ = ctx.save_state();
     Ok(())
 }
-
