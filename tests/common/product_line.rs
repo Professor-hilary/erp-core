@@ -669,9 +669,9 @@ pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
         acc(&sku, qty, &bom_map, &mut demand, 0);
     }
 
-    for value in demand.values_mut() {
-        *value *= 1.25;
-    }
+    // for value in demand.values_mut() {
+    //     *value *= 1.25;
+    // }
 
     demand
 }
