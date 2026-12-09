@@ -107,36 +107,6 @@ async fn order_to_cash() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "list inventory: {s} {items_body}");
 
-    // Mid-suite OTC cert uses the *engine* product line (manifest.engine → cargo_mule JSON).
-    // Business product (Chiefalry Phone) is sold in e2e_17; statements run after that (e2e_18).
-    /*let line = product_line::engine();
-    let primary = product_line::primary_fg(&line);
-    let rows = items_body["data"].as_array().cloned().unwrap_or_default();
-    let fg_row = rows
-        .iter()
-        .find(|i| i["sku"].as_str() == Some(primary.as_str()))
-        .or_else(|| {
-            rows.iter().find(|i| {
-                i["sku"]
-                    .as_str()
-                    .map(|s| s.starts_with("FG-"))
-                    .unwrap_or(false)
-            })
-        })
-        .ok_or_else(|| {
-            format!(
-                "engine FG {primary} missing — run e2e_03/08 first"
-            )
-        })?;
-    let stock_item_id = fg_row["serial_id"]
-        .as_i64()
-        .ok_or("FG serial_id missing")?;
-    let fg_sku = fg_row["sku"].as_str().unwrap_or(primary.as_str());
-    println!(
-        "✓ OTC engine FG sku={fg_sku} (engine product_line id={})",
-        line.meta.id
-    );*/
-    
     // Sell the primary finished good belonging to the selected product line.
     let line = product_line::active();
     let primary = product_line::primary_fg(&line);

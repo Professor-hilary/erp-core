@@ -3,11 +3,8 @@
 ## Files to drop into the repo
 
 ```
-tests/fixtures/phone_factory.json
-tests/common/phone_seed.rs
-tests/common/mod.rs          # adds `pub mod phone_seed`
+tests/common/mod.rs
 tests/e2e_09_order_to_cash.rs
-tests/e2e_17_phone_factory.rs
 ```
 
 ## What Phase 1 delivers
@@ -25,7 +22,6 @@ tests/e2e_17_phone_factory.rs
 cargo test --test e2e_17_phone_factory -- --nocapture
 
 # reproducible random scale in [0.08, 0.30]
-E2E_SEED=42 cargo test --test e2e_17_phone_factory -- --nocapture
 
 # AR regression (needs prior suite state with FG stock)
 cargo test --test e2e_09_order_to_cash -- --nocapture

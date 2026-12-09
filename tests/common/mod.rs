@@ -2,7 +2,6 @@ pub mod client;
 pub mod company_seed;
 pub mod context;
 pub mod fixtures;
-pub mod phone_seed;
 pub mod product_line;
 pub mod state;
 
