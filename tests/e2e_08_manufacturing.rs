@@ -551,71 +551,198 @@ async fn manufacturing_flow() -> E2eResult<()> {
     // =========================================================================
     // 2. Routing header + operations (sequence on work centers) — FG only
     // =========================================================================
-    let fg_routing = product_line::expand_routings(&line)
-        .into_iter()
-        .find(|routing| routing.item_sku == fg_sku)
-        .ok_or_else(|| format!("no routing defined for selected FG {fg_sku}"))?;
-
-    let routing_code = format!("RT-{fg_sku}-v1");
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/manufacturing/create/routing/header",
-            json!({
-                "product_item_uuid": fg_uuid,
-                "routing_code": routing_code,
-                "notes": format!("Product-line routing for {fg_sku}"),
-                "version": "1",
-                "base_quantity": 1,
-                "effective_date": "2026-01-01",
-                "status": "active",
-                "is_default": true
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "routing header: {s} {body}");
-    let routing_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
-    println!("✓ routing {routing_uuid}");
-
-    let mut op_seqs = Vec::new();
-    for op in &fg_routing.ops {
-        let sequence = op["seq"]
-            .as_i64()
-            .or_else(|| op["sequence"].as_i64())
-            .unwrap_or(10);
-        let work_center = op["wc"]
-            .as_str()
-            .or_else(|| op["work_center"].as_str())
-            .unwrap_or("");
-        let minutes_per_unit = op["min_per_unit"]
-            .as_f64()
-            .or_else(|| op["run_time_minutes"].as_f64())
-            .unwrap_or(1.0);
+    
+        // =========================================================================
+        // 2. Product-line routings — every routing defined in the selected JSON
+        // =========================================================================
+        let routings = product_line::expand_routings(&line);
+    
         assert!(
-            !work_center.is_empty(),
-            "routing operation {sequence} has no work centre"
+            !routings.is_empty(),
+            "product {} must define routings",
+            line.meta.id
         );
-        let (s, body) = ctx
-            .client
-            .post(
-                "/api/manufacturing/create/routing/operation",
-                json!({
-                    "routing_uuid": routing_uuid,
-                    "sequence": sequence,
-                    "operation_name": format!("{work_center} seq{sequence}"),
-                    "work_center": work_center,
-                    "description": format!("{work_center} @ {minutes_per_unit:.3} min/unit"),
-                    "setup_time_minutes": "0",
-                    "run_time_minutes": format!("{minutes_per_unit}")
-                }),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        assert!(ok(s), "op {sequence} ({work_center}): {s} {body}");
-        op_seqs.push(sequence);
-    }
-    println!("✓ routing operations {op_seqs:?}");
+    
+        let fg_routing = routings
+            .iter()
+            .find(|routing| routing.item_sku == fg_sku)
+            .cloned()
+            .ok_or_else(|| format!("no routing defined for selected FG {fg_sku}"))?;
+    
+        let mut routing_ready = 0usize;
+    
+        for routing in &routings {
+            let product_uuid = required_item_uuid(&sku_uuid, &routing.item_sku)?;
+    
+            let routing_code = format!("RT-{}", routing.item_sku);
+    
+            let (s, body) = ctx
+                .client
+                .post(
+                    "/api/manufacturing/create/routing/header",
+                    json!({
+                        "product_item_uuid": product_uuid,
+                        "routing_code": routing_code,
+                        "notes": format!(
+                            "Product-line routing for {}",
+                            routing.item_sku
+                        ),
+                        "version": "1",
+                        "base_quantity": 1,
+                        "effective_date": "2026-01-01",
+                        "status": "active",
+                        "is_default": true
+                    }),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+    
+            if already_exists(s, &body) {
+                // Existing routing is retained; do not create duplicate operations.
+                routing_ready += 1;
+                println!("· routing {} already exists", routing.item_sku);
+                continue;
+            }
+    
+            assert!(
+                ok(s),
+                "routing header {} failed: {s} {body}",
+                routing.item_sku
+            );
+    
+            let routing_uuid =
+                extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+    
+            for op in &routing.ops {
+                let sequence = op["seq"]
+                    .as_i64()
+                    .or_else(|| op["sequence"].as_i64())
+                    .unwrap_or(10);
+    
+                let work_center = op["wc"]
+                    .as_str()
+                    .or_else(|| op["work_center"].as_str())
+                    .unwrap_or("");
+    
+                let minutes_per_unit = op["min_per_unit"]
+                    .as_f64()
+                    .or_else(|| op["run_time_minutes"].as_f64())
+                    .unwrap_or(1.0);
+    
+                assert!(
+                    !work_center.is_empty(),
+                    "routing {} operation {sequence} has no work centre",
+                    routing.item_sku
+                );
+    
+                let (s, body) = ctx
+                    .client
+                    .post(
+                        "/api/manufacturing/create/routing/operation",
+                        json!({
+                            "routing_uuid": routing_uuid,
+                            "sequence": sequence,
+                            "operation_name": format!(
+                                "{work_center} seq{sequence}"
+                            ),
+                            "work_center": work_center,
+                            "description": format!(
+                                "{work_center} @ {minutes_per_unit:.3} min/unit"
+                            ),
+                            "setup_time_minutes": "0",
+                            "run_time_minutes": format!("{minutes_per_unit}")
+                        }),
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+    
+                assert!(
+                    ok(s) || already_exists(s, &body),
+                    "routing {} operation {sequence} failed: {s} {body}",
+                    routing.item_sku
+                );
+            }
+    
+            routing_ready += 1;
+            println!("✓ routing {} ready", routing.item_sku);
+        }
+    
+        assert_eq!(
+            routing_ready,
+            routings.len(),
+            "not all product-line routings were prepared"
+        );
+    
+        println!(
+            "✓ product-line routings ready: {routing_ready}/{}",
+            routings.len()
+        );
+    
+//     let fg_routing = product_line::expand_routings(&line)
+//         .into_iter()
+//         .find(|routing| routing.item_sku == fg_sku)
+//         .ok_or_else(|| format!("no routing defined for selected FG {fg_sku}"))?;
+// 
+//     let routing_code = format!("RT-{fg_sku}-v1");
+//     let (s, body) = ctx
+//         .client
+//         .post(
+//             "/api/manufacturing/create/routing/header",
+//             json!({
+//                 "product_item_uuid": fg_uuid,
+//                 "routing_code": routing_code,
+//                 "notes": format!("Product-line routing for {fg_sku}"),
+//                 "version": "1",
+//                 "base_quantity": 1,
+//                 "effective_date": "2026-01-01",
+//                 "status": "active",
+//                 "is_default": true
+//             }),
+//         )
+//         .await
+//         .map_err(|e| e.to_string())?;
+//     assert!(ok(s), "routing header: {s} {body}");
+//     let routing_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
+//     println!("✓ routing {routing_uuid}");
+// 
+//     let mut op_seqs = Vec::new();
+//     for op in &fg_routing.ops {
+//         let sequence = op["seq"]
+//             .as_i64()
+//             .or_else(|| op["sequence"].as_i64())
+//             .unwrap_or(10);
+//         let work_center = op["wc"]
+//             .as_str()
+//             .or_else(|| op["work_center"].as_str())
+//             .unwrap_or("");
+//         let minutes_per_unit = op["min_per_unit"]
+//             .as_f64()
+//             .or_else(|| op["run_time_minutes"].as_f64())
+//             .unwrap_or(1.0);
+//         assert!(
+//             !work_center.is_empty(),
+//             "routing operation {sequence} has no work centre"
+//         );
+//         let (s, body) = ctx
+//             .client
+//             .post(
+//                 "/api/manufacturing/create/routing/operation",
+//                 json!({
+//                     "routing_uuid": routing_uuid,
+//                     "sequence": sequence,
+//                     "operation_name": format!("{work_center} seq{sequence}"),
+//                     "work_center": work_center,
+//                     "description": format!("{work_center} @ {minutes_per_unit:.3} min/unit"),
+//                     "setup_time_minutes": "0",
+//                     "run_time_minutes": format!("{minutes_per_unit}")
+//                 }),
+//             )
+//             .await
+//             .map_err(|e| e.to_string())?;
+//         assert!(ok(s), "op {sequence} ({work_center}): {s} {body}");
+//         op_seqs.push(sequence);
+//     }
+//     println!("✓ routing operations {op_seqs:?}");
 
     // =========================================================================
     // 3. Overhead rate (predetermined OH for the period)
