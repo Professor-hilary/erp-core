@@ -559,69 +559,6 @@ pub fn expand_work_centers(line: &ProductLine) -> Vec<ExpandedWorkCenter> {
 }
 
 /// Topological-ish demand from pilot BOMs only (simple one-level expansion chain).
-// pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
-//     let mut bom_map: HashMap<String, Vec<(String, f64, f64)>> = HashMap::new();
-//     for b in &line.boms {
-//         let out = b["output"]
-//             .as_str()
-//             .or_else(|| b["output_sku"].as_str())
-//             .unwrap_or("")
-//             .to_string();
-//         if out.is_empty() {
-//             continue;
-//         }
-//         let mut lines = Vec::new();
-//         if let Some(arr) = b["lines"].as_array() {
-//             for ln in arr {
-//                 let comp = ln["component"]
-//                     .as_str()
-//                     .or_else(|| ln["component_sku"].as_str())
-//                     .unwrap_or("")
-//                     .to_string();
-//                 let q = ln["qty"].as_f64().or_else(|| ln["quantity_per"].as_f64()).unwrap_or(1.0);
-//                 let scrap = ln["scrap_pct"].as_f64().unwrap_or(0.0);
-//                 if !comp.is_empty() {
-//                     lines.push((comp, q, scrap));
-//                 }
-//             }
-//         }
-//         bom_map.insert(out, lines);
-//     }
-// 
-//     fn acc(
-//         sku: &str,
-//         need: f64,
-//         bom_map: &HashMap<String, Vec<(String, f64, f64)>>,
-//         demand: &mut HashMap<String, f64>,
-//         depth: usize,
-//     ) {
-//         if depth > 10 {
-//             return;
-//         }
-//         if let Some(lines) = bom_map.get(sku) {
-//             for (comp, q, scrap) in lines {
-//                 let child = need * q * (1.0 + scrap / 100.0);
-//                 if bom_map.contains_key(comp) {
-//                     acc(comp, child, bom_map, demand, depth + 1);
-//                 } else {
-//                     *demand.entry(comp.clone()).or_insert(0.0) += child;
-//                 }
-//             }
-//         } else {
-//             *demand.entry(sku.to_string()).or_insert(0.0) += need;
-//         }
-//     }
-// 
-//     let mut demand = HashMap::new();
-//     for sku in build_order(line) {
-//         acc(&sku, qty, &bom_map, &mut demand, 0);
-//     }
-//     for v in demand.values_mut() {
-//         *v *= 1.25;
-//     }
-//     demand
-// }
-
 pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
     let bom_map: HashMap<String, ExpandedBom> = expand_boms(line)
         .into_iter()
@@ -665,13 +602,11 @@ pub fn pilot_rm_demand(line: &ProductLine, qty: f64) -> HashMap<String, f64> {
 
     let mut demand = HashMap::new();
 
-    for sku in build_order(line) {
-        acc(&sku, qty, &bom_map, &mut demand, 0);
-    }
-
-    // for value in demand.values_mut() {
-    //     *value *= 1.25;
+    // for sku in build_order(line) {
+    //     acc(&sku, qty, &bom_map, &mut demand, 0);
     // }
+    let fg = primary_fg(line);
+    acc(&fg, qty, &bom_map, &mut demand, 0);
 
     demand
 }
