@@ -14,7 +14,7 @@ fn ok(status: reqwest::StatusCode) -> bool {
 }
 
 #[tokio::test]
-async fn procure_to_pay<T>() -> E2eResult<()> {
+async fn procure_to_pay() -> E2eResult<()> {
     let mut ctx = TestContext::from_saved_state().await?;
     // let line = product_line::engine();
     let line = product_line::active();
@@ -73,28 +73,6 @@ async fn procure_to_pay<T>() -> E2eResult<()> {
         .as_array()
         .ok_or_else(|| String::from("inventory data not an array"))?;
 
-    let mut bill_items: Vec<T> = Vec::new();
-    // for rm in &rms {
-    //     let row = rows
-    //         .iter()
-    //         .find(|i| i["sku"].as_str() == Some(rm.sku.as_str()))
-    //         .ok_or_else(|| format!("sku {} missing — run e2e_03_inventory first", rm.sku))?;
-    //     let stock_item_id = row["serial_id"]
-    //         .as_i64()
-    //         .ok_or_else(|| format!("serial_id missing for {}", rm.sku))?;
-    //     bill_items.push(json!({
-    //         "stock_item_id": stock_item_id,
-    //         "description": rm.name.as_str(),
-    //         "quantity": fixtures::scaled_qty_buy(rm.qty_buy.as_str()),
-    //         "unit_price": rm.unit_price.as_str(),
-    //         "tax_rate": "18"
-    //     }));
-    //     println!(
-    //         "✓ bill line {} serial={stock_item_id} qty={}",
-    //         rm.sku,
-    //         fixtures::scaled_qty_buy(rm.qty_buy.as_str())
-    //     );
-    // }
     let mut bill_items = Vec::new();
 
     for rm in &rms {
