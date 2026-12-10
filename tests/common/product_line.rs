@@ -552,10 +552,18 @@ pub fn expand_work_centers(line: &ProductLine) -> Vec<ExpandedWorkCenter> {
                     .as_str()
                     .or_else(|| wc["department"].as_str())
                     .map(str::to_string),
+                // labor_rate_hr: wc["labour_rate_hr"]
+                //     .as_f64()
+                //     .or_else(|| wc["labor_rate_hr"].as_f64()),
                 labor_rate_hr: wc["labour_rate_hr"]
                     .as_f64()
-                    .or_else(|| wc["labor_rate_hr"].as_f64()),
-                overhead_rate_hr: wc["overhead_rate_hr"].as_f64(),
+                    .or_else(|| wc["labor_rate_hr"].as_f64())
+                    .map(|rate| to_books_currency(line, rate, "UGX")),
+                
+                overhead_rate_hr: wc["overhead_rate_hr"]
+                    .as_f64()
+                    .map(|rate| to_books_currency(line, rate, "UGX")),
+                // overhead_rate_hr: wc["overhead_rate_hr"].as_f64(),
             })
         })
         .collect()
@@ -706,7 +714,13 @@ pub fn purchasable_rms(line: &ProductLine) -> Vec<PurchasableRm> {
             continue;
         }
 
-        let Some(cost) = item.std_cost.filter(|cost| *cost > 0.0) else {
+        // let Some(cost) = item.std_cost.filter(|cost| *cost > 0.0) else {
+        //     continue;
+        // };
+        let Some(cost) = item.std_cost
+            .map(|cost| to_books_currency(line, cost, "UGX"))
+            .filter(|cost| *cost > 0.0)
+        else {
             continue;
         };
 
@@ -769,6 +783,21 @@ pub fn fx_rate(from: &str, to: &str) -> f64 {
         return 1.0 / 3700.0;
     }
     1.0
+}
+
+/// Convert a product-line amount into the tenant's functional currency.
+/// Product JSON remains in its declared currency; callers convert only
+/// when seeding values into accounting records.
+pub fn to_books_currency(
+    line: &ProductLine,
+    amount: f64,
+    books_currency: &str,
+) -> f64 {
+    let product_currency = line.meta.currency
+        .as_deref()
+        .unwrap_or(books_currency);
+
+    amount * fx_rate(product_currency, books_currency)
 }
 
 #[cfg(test)]

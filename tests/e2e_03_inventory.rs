@@ -559,7 +559,13 @@ async fn inventory_master_data() -> E2eResult<()> {
     
             // Roll-up items have no explicit standard cost in the JSON.
             // They start at zero and receive their manufactured cost downstream.
-            let standard_cost = item.std_cost.unwrap_or(0.0);
+            // let standard_cost = item.std_cost.unwrap_or(0.0);
+
+            let standard_cost = product_line::to_books_currency(
+                &line,
+                item.std_cost.unwrap_or(0.0),
+                "UGX",
+            );
     
             let (s, body) = ctx
                 .client
