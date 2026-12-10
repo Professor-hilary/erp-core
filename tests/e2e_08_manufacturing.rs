@@ -575,10 +575,10 @@ async fn manufacturing_flow() -> E2eResult<()> {
         .unwrap_or(1);
 
     // Subassembly + FG shells (created in e2e_03, qty 0 until this flow)
-    let sa_ctrl =
-        extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
-    let sa_prop =
-        extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+    // let sa_ctrl =
+    //     extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
+    // let sa_prop =
+    //     extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     let fg_uuid =
         extract_uuid(find_item(&inv, selected_fg().as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     println!("✓ SA0={} SA1={} FG={} ({})", selected_sa(0), selected_sa(1), selected_fg(), fg_uuid);
