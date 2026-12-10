@@ -242,6 +242,93 @@ async fn manufacture_into_warehouse(
 }
 
 
+
+/// Credit-purchase enough purchasable RM/PKG to cover pilot demand for `qty` of primary FG.
+async fn restock_rms_for_qty(
+    ctx: &mut TestContext,
+    inv: &serde_json::Value,
+    qty: f64,
+) -> Result<(), String> {
+    if ctx.vendors.is_empty() {
+        let _ = ctx.seed_trading_partners().await;
+    }
+    let Some(vendor_uuid) = ctx.vendors.values().next().copied() else {
+        return Err("no vendor for RM restock".into());
+    };
+    let line = product_line::active();
+    let demand = product_line::pilot_rm_demand(&line, qty);
+    let rms = product_line::purchasable_rms(&line);
+    let rows = inv["data"].as_array().cloned().unwrap_or_default();
+    let mut bill_items = Vec::new();
+    for rm in &rms {
+        let need = demand.get(&rm.sku).copied().unwrap_or(0.0);
+        // Always top up a little for SA manufacture scrap/buffer when demand map is sparse
+        let qty_buy = if need > 0.0 { need.ceil() } else { qty };
+        let Some(row) = rows.iter().find(|i| i["sku"].as_str() == Some(rm.sku.as_str())) else {
+            continue;
+        };
+        let Some(stock_item_id) = row["serial_id"].as_i64() else {
+            continue;
+        };
+        bill_items.push(json!({
+            "stock_item_id": stock_item_id,
+            "description": rm.name,
+            "quantity": format!("{qty_buy}"),
+            "unit_price": rm.unit_price,
+            "tax_rate": "18"
+        }));
+    }
+    if bill_items.is_empty() {
+        return Ok(());
+    }
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/procurement/create/purchase",
+            json!({
+                "bill_number": format!("BILL-MFG-{}", chrono::Utc::now().timestamp_millis()),
+                "vendor_uuid": vendor_uuid,
+                "bill_date": "2026-01-10",
+                "due_date": "2026-01-31",
+                "reference": format!("RESTOCK-MFG-qty-{qty}"),
+                "settlement_type": "credit",
+                "payment_status": "unpaid",
+                "items": bill_items
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "mfg restock create: {s} {body}");
+    let bill_serial = body["data"]["serial_id"]
+        .as_i64()
+        .ok_or("bill serial_id missing")?;
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/procurement/post/credit/purchase",
+            json!({
+                "bill_serial_id": bill_serial,
+                "vat_tax_account": "110501",
+                "payables_account": "210100",
+                "cash_account": null
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    assert!(ok(s), "mfg restock post: {s} {body}");
+    println!("✓ restocked {} RM/PKG lines for qty={qty}", bill_items.len());
+    Ok(())
+}
+
+/// First work-centre code from the active product line (for timesheet certs).
+fn primary_work_center_code() -> String {
+    let line = product_line::active();
+    let wcs = product_line::expand_work_centers(&line);
+    wcs.first()
+        .map(|w| w.code.clone())
+        .expect("active product line has no work centres")
+}
+
 /// Applied labour from routing ops: sum(min_per_unit * qty / 60 * labor_rate_hr).
 fn expected_applied_labor_from_routing(
     ops: &[serde_json::Value],
@@ -431,7 +518,7 @@ async fn stock_build_order_sas(
 async fn manufacturing_flow() -> E2eResult<()> {
     let _guard = e2e_mfg_lock().lock().unwrap_or_else(|e| e.into_inner());
 
-    let ctx = TestContext::from_saved_state().await?;
+    let mut ctx = TestContext::from_saved_state().await?;
 
     // Shared tenant: always force standard so gate tests cannot leak method
     {
@@ -494,7 +581,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
         extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     let fg_uuid =
         extract_uuid(find_item(&inv, selected_fg().as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
-    println!("✓ SA-CTRL-CORE={sa_ctrl} SA-PROP-GROUND={sa_prop} FG={fg_uuid}");
+    println!("✓ SA0={} SA1={} FG={} ({})", selected_sa(0), selected_sa(1), selected_fg(), fg_uuid);
 
     // =========================================================================
     // 1. Work centers (labor rate + allocation base for OH)
@@ -771,6 +858,11 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert!(ok(s), "create production order: {s} {body}");
     let po_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
     println!("✓ production order {order_no} uuid={po_uuid}");
+
+    // Ensure leaf RMs cover build of qty 10 (JSON demand, not hard-coded SKUs)
+    restock_rms_for_qty(&mut ctx, &inv, 10.0)
+        .await
+        .map_err(|e| format!("restock before SA manufacture: {e}"))?;
 
     // Stocked SA default: manufacture subassemblies into WH-RM before parent issue
     for sku in &build_order {
@@ -1385,7 +1477,7 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
             ok(s) || already_exists(s, &body),
             "create actual rate: {s} {body}"
         );
-        println!("✓ Actual ASSY rate 15000");
+        println!("✓ Actual labour rate 15000 on {}", primary_work_center_code());
     }
 
     let (s, emps) = ctx
@@ -1417,7 +1509,7 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
                 "hours": "4",
                 "activity_type": "Direct",
                 "production_order_uuid": po_uuid,
-                "work_center_code": "WC-ASSY",
+                "work_center_code": primary_work_center_code(),
                 "labour_category_uuid": cat_uuid,
                 "memo": "e2e team assembly"
             }),
@@ -1761,7 +1853,7 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
                 "hours": "9",
                 "activity_type": "Direct",
                 "production_order_uuid": po_uuid,
-                "work_center_code": "WC-ASSY",
+                "work_center_code": primary_work_center_code(),
                 "labour_category_uuid": cat_uuid,
                 "memo": "std+actual cert 9h"
             }),
@@ -2050,9 +2142,17 @@ println!("✓ L3 FG-DEEP-VOLUME BOM");
     assert!(ok(s), "deep routing header: {s} {body}");
     let routing_uuid = extract_uuid(&body, &["data", "uuid"]).map_err(|e| e.to_string())?;
 
+    // Ops use active product-line work centres so deep stress never invents WC-ASSY/FINISH.
+    let deep_wcs = product_line::expand_work_centers(&line);
+    assert!(
+        deep_wcs.len() >= 1,
+        "need ≥1 product-line work centre for deep routing"
+    );
+    let wc0 = deep_wcs[0].code.as_str();
+    let wc1 = deep_wcs.get(1).map(|w| w.code.as_str()).unwrap_or(wc0);
     for (seq, name, wc, run_min) in [
-        (10, "Assemble deep modules", "WC-ASSY", "25"),
-        (20, "Finish deep FG", "WC-FINISH", "15"),
+        (10, "Assemble deep modules", wc0, "25"),
+        (20, "Finish deep FG", wc1, "15"),
     ] {
         let (s, body) = ctx
             .client
@@ -2070,9 +2170,9 @@ println!("✓ L3 FG-DEEP-VOLUME BOM");
             )
             .await
             .map_err(|e| e.to_string())?;
-        assert!(ok(s), "deep op {seq}: {s} {body}");
+        assert!(ok(s), "deep op {seq} ({wc}): {s} {body}");
     }
-    println!("✓ deep routing ops");
+    println!("✓ deep routing ops on {wc0}/{wc1}");
 
     let vendor_uuid = *ctx
         .vendors
@@ -2507,7 +2607,7 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
                 "hours": "2",
                 "activity_type": "Direct",
                 "production_order_uuid": po_uuid,
-                "work_center_code": "WC-ASSY",
+                "work_center_code": primary_work_center_code(),
                 "labour_category_uuid": cat_uuid,
                 "memo": "actual completion labour"
             }),
@@ -2823,7 +2923,7 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
                 "hours": "2",
                 "activity_type": "Direct",
                 "production_order_uuid": po_uuid,
-                "work_center_code": "WC-ASSY",
+                "work_center_code": primary_work_center_code(),
                 "labour_category_uuid": cat_uuid,
                 "memo": "normal completion labour"
             }),
