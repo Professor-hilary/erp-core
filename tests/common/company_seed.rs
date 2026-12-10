@@ -9,12 +9,29 @@ use std::sync::OnceLock;
 const RAW: &str = include_str!("../fixtures/company_seed.json");
 
 #[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct FxPair {
+    pub from: String,
+    pub to: String,
+    pub rate: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct FxRates {
+    #[serde(default)]
+    pub pairs: Vec<FxPair>,
+}
+
 pub struct CompanySeed {
+    /// Retired for simulation: prefer product_line plant/admin overheads.
+    #[serde(default)]
     pub operating_costs: Vec<OpexLine>,
     pub asset_classes: Vec<AssetClassSpec>,
     pub fixed_assets: Vec<FaSpec>,
     #[serde(default)]
     pub cwip: Option<CwipSpec>,
+    #[serde(default)]
+    pub fx_rates: Option<FxRates>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -74,4 +91,23 @@ pub struct CwipSpec {
 pub fn load() -> &'static CompanySeed {
     static S: OnceLock<CompanySeed> = OnceLock::new();
     S.get_or_init(|| serde_json::from_str(RAW).expect("company_seed.json"))
+}
+
+
+/// Seed FX rate (e.g. USD→UGX). Defaults 3700 when unset.
+pub fn fx_rate(from: &str, to: &str) -> f64 {
+    if from.eq_ignore_ascii_case(to) {
+        return 1.0;
+    }
+    if let Some(fx) = load().fx_rates.as_ref() {
+        for p in &fx.pairs {
+            if p.from.eq_ignore_ascii_case(from) && p.to.eq_ignore_ascii_case(to) {
+                return p.rate;
+            }
+        }
+    }
+    if from.eq_ignore_ascii_case("USD") && to.eq_ignore_ascii_case("UGX") {
+        return 3700.0;
+    }
+    1.0
 }

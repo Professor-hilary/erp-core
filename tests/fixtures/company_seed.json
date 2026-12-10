@@ -1,45 +1,10 @@
 {
   "meta": {
     "description": "Company-level e2e seed (not product topology). Opex + FA lifecycle cert data.",
-    "currency": "UGX"
+    "currency": "UGX",
+    "note": "company_seed holds shared company setup (FA, asset classes). Simulated factory/admin opex comes from the active product_line JSON (plant_overheads + admin_overheads), scaled and FX-converted."
   },
-  "operating_costs": [
-    {
-      "code": "540700",
-      "amount": "2500000",
-      "memo": "Factory electricity & lighting"
-    },
-    {
-      "code": "540200",
-      "amount": "800000",
-      "memo": "Factory utilities"
-    },
-    {
-      "code": "540600",
-      "amount": "1200000",
-      "memo": "Factory maintenance & repairs"
-    },
-    {
-      "code": "540100",
-      "amount": "1500000",
-      "memo": "Factory rent"
-    },
-    {
-      "code": "620500",
-      "amount": "450000",
-      "memo": "Telephone & internet"
-    },
-    {
-      "code": "620200",
-      "amount": "900000",
-      "memo": "Office rent"
-    },
-    {
-      "code": "620400",
-      "amount": "350000",
-      "memo": "Office supplies"
-    }
-  ],
+  "operating_costs": [],
   "asset_classes": [
     {
       "class_name": "Plant & Machinery",
@@ -104,5 +69,16 @@
     "enabled": true,
     "name": "Phone assembly cell CWIP",
     "amount": "5000000"
+  },
+  "fx_rates": {
+    "as_of": "2026-01-01",
+    "pairs": [
+      {
+        "from": "USD",
+        "to": "UGX",
+        "rate": 3700.0,
+        "note": "seed FX for e2e"
+      }
+    ]
   }
 }

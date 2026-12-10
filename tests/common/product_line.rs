@@ -54,6 +54,9 @@ pub struct ProductMeta {
     pub id: String,
     #[serde(default)]
     pub name: String,
+    /// Product commercial currency (e.g. USD). Books may still be UGX.
+    #[serde(default)]
+    pub currency: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

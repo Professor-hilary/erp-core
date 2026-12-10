@@ -272,29 +272,91 @@ impl TestContext {
             .or_else(|_| extract_uuid(&value, &["data", "uuid"]))
     }
 
-    /// Period operating costs for realistic cash movement (factory + admin).
+    /// Period factory + admin opex from the **active product-line JSON**
+    /// (`plant_overheads` + `admin_overheads`), scaled and FX-converted into
+    /// the books currency (UGX). `company_seed.operating_costs` is no longer used.
     pub async fn post_operating_costs(&self) -> Result<()> {
+        use crate::common::{company_seed, product_line};
+
         let bank = self
             .account_uuid("110200")
             .or_else(|| self.account_uuid("110100"))
             .context("Bank/Cash missing")?;
         let date = NaiveDate::from_ymd_opt(2026, 1, 20).unwrap();
 
-        // Company opex from tests/fixtures/company_seed.json — not hardcoded product brands.
-        let items = &crate::common::company_seed::load().operating_costs;
+        let line = product_line::active();
+        let scale = product_line::resolve_scale(&line);
+        let books = "UGX";
+        let product_ccy = line
+            .meta
+            .currency
+            .as_deref()
+            .or_else(|| {
+                line.rest
+                    .get("meta")
+                    .and_then(|m| m.get("currency"))
+                    .and_then(|c| c.as_str())
+            })
+            .unwrap_or(books);
+        let fx = company_seed::fx_rate(product_ccy, books);
 
-        for line in items {
-            let code = line.code.as_str();
-            let amount = line.amount.as_str();
-            let memo = line.memo.as_str();
-            let Some(exp) = self.account_uuid(code) else {
+        let mut specs: Vec<(String, String, f64, f64)> = Vec::new();
+        // (coa, name, monthly_at_scale_1, scale_exponent)
+        for key in ["plant_overheads", "admin_overheads"] {
+            let arr = line
+                .rest
+                .get(key)
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            for oh in arr {
+                let Some(coa) = oh.get("coa").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let name = oh
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(coa)
+                    .to_string();
+                let monthly = oh
+                    .get("monthly_at_scale_1")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let exp = oh
+                    .get("scale_exponent")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0);
+                specs.push((coa.to_string(), name, monthly, exp));
+            }
+        }
+
+        if specs.is_empty() {
+            println!(
+                "· no plant/admin overheads in product {} — skip period opex",
+                line.meta.id
+            );
+            return Ok(());
+        }
+
+        for (code, name, monthly, exponent) in specs {
+            let scaled = monthly * scale.scale.powf(exponent);
+            let amount_books = (scaled * fx).round().max(0.0);
+            if amount_books < 1.0 {
+                continue;
+            }
+            let amount = format!("{amount_books:.0}");
+            let memo = format!(
+                "{name} (product={} scale={:.4} fx={product_ccy}/{books}={fx})",
+                line.meta.id, scale.scale
+            );
+            let Some(exp) = self.account_uuid(&code) else {
                 println!("⚠ skip opex {code} — not in COA");
                 continue;
             };
             self.post_journal(
                 date,
-                memo,
-                &[(exp, amount, "0", memo), (bank, "0", amount, memo)],
+                &memo,
+                &[(exp, amount.as_str(), "0", memo.as_str()), (bank, "0", amount.as_str(), memo.as_str())],
                 true,
             )
             .await?;
