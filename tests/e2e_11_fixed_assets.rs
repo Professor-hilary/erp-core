@@ -10,6 +10,52 @@ fn ok(status: reqwest::StatusCode) -> bool {
     status.is_success() || status.as_u16() == 201
 }
 
+/// FA API returns class_id / asset_id (not uuid).
+fn fa_uuid(body: &serde_json::Value) -> Result<String, String> {
+    for path in [
+        &["data", "class_id"][..],
+        &["data", "asset_id"][..],
+        &["data", "uuid"][..],
+        &["data", "id"][..],
+        &["data", "cwip_id"][..],
+    ] {
+        if let Ok(u) = extract_uuid(body, path) {
+            return Ok(u.to_string());
+        }
+    }
+    // list row shape
+    for key in ["class_id", "asset_id", "uuid", "id"] {
+        if let Some(s) = body.get(key).and_then(|v| v.as_str()) {
+            return Ok(s.to_string());
+        }
+        if let Some(s) = body.pointer(&format!("/data/{key}")).and_then(|v| v.as_str()) {
+            return Ok(s.to_string());
+        }
+    }
+    Err(format!("no FA uuid in response: {body}"))
+}
+
+fn list_class_id(list: &serde_json::Value, class_name: &str) -> Result<String, String> {
+    list["data"]
+        .as_array()
+        .and_then(|a| {
+            a.iter()
+                .find(|c| {
+                    c["class_name"].as_str() == Some(class_name)
+                        || c["name"].as_str() == Some(class_name)
+                })
+                .and_then(|c| {
+                    c["class_id"]
+                        .as_str()
+                        .or_else(|| c["uuid"].as_str())
+                        .or_else(|| c["id"].as_str())
+                })
+        })
+        .map(|s| s.to_string())
+        .ok_or_else(|| format!("class {class_name} not in list: {list}"))
+}
+
+
 #[tokio::test]
 async fn fixed_asset_lifecycle() -> E2eResult<()> {
     let ctx = TestContext::from_saved_state().await?;
@@ -33,10 +79,18 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
             .await
             .map_err(|e| e.to_string())?;
         let id = if ok(s) {
-            extract_uuid(&body, &["data", "uuid"])
-                .or_else(|_| extract_uuid(&body, &["data", "id"]))
-                .map_err(|e| e.to_string())?
-                .to_string()
+            match fa_uuid(&body) {
+                Ok(id) => id,
+                Err(_) => {
+                    let (s, list) = ctx
+                        .client
+                        .get("/api/fixedassets/asset/class/list")
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    assert!(ok(s), "list classes: {s} {list}");
+                    list_class_id(&list, class_name)?
+                }
+            }
         } else {
             let (s, list) = ctx
                 .client
@@ -44,18 +98,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
                 .await
                 .map_err(|e| e.to_string())?;
             assert!(ok(s), "list classes after conflict: {s} {list}");
-            list["data"]
-                .as_array()
-                .and_then(|a| {
-                    a.iter()
-                        .find(|c| {
-                            c["class_name"].as_str() == Some(class_name)
-                                || c["name"].as_str() == Some(class_name)
-                        })
-                        .and_then(|c| c["uuid"].as_str().or_else(|| c["id"].as_str()))
-                })
-                .ok_or_else(|| format!("class {class_name} missing: {body}"))?
-                .to_string()
+            list_class_id(&list, class_name)?
         };
         println!("✓ asset class {class_name} {id}");
         class_by_name.insert(class_name.to_string(), id);
@@ -105,9 +148,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "create mixer: {s} {body}");
-    let mixer_id = extract_uuid(&body, &["data", "asset_id"])
-        .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
-        .map_err(|e| e.to_string())?;
+    let mixer_id = fa_uuid(&body)?;
     println!("✓ FA SMT production line {mixer_id}");
 
     // ----- 3. Capitalize mixer (purchase + additions → 17m) -----
@@ -191,8 +232,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     // CWIP may be optional depending on API surface
     if ok(s) {
-        let cwip_id = extract_uuid(&body, &["data", "uuid"])
-            .or_else(|_| extract_uuid(&body, &["data", "cwip_id"]));
+        let cwip_id = fa_uuid(&body);
         println!("✓ CWIP created {cwip_id:?}");
         if let Ok(cid) = cwip_id {
             let code_line = format!("FA-LINE-{}", chrono::Utc::now().timestamp_millis());
@@ -219,9 +259,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
                 .await
                 .map_err(|e| e.to_string())?;
             if ok(s) {
-                let line_id = extract_uuid(&body, &["data", "asset_id"])
-                    .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
-                    .ok();
+                let line_id = fa_uuid(&body).ok();
                 println!("✓ line asset shell {line_id:?}");
                 if let Some(aid) = line_id {
                     let (s, body) = ctx
@@ -269,9 +307,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "create van: {s} {body}");
-    let van_id = extract_uuid(&body, &["data", "asset_id"])
-        .or_else(|_| extract_uuid(&body, &["data", "uuid"]))
-        .map_err(|e| e.to_string())?;
+    let van_id = fa_uuid(&body)?;
     println!("✓ FA Plant logistics van {van_id}");
 
     let (s, body) = ctx
@@ -332,11 +368,12 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
     let (s, body) = ctx
         .client
         .post(
-            "/api/fixedassets/asset/dispose",
+            "/api/fixedassets/disposal/create",
             json!({
-                "asset_uuid": van_id,
-                "date": "2026-02-15",
-                "proceeds": "20000000"
+                "asset_id": van_id,
+                "disposal_date": "2026-02-15",
+                "proceeds": "20000000",
+                "reason": "e2e lifecycle dispose"
             }),
         )
         .await
