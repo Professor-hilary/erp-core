@@ -575,10 +575,6 @@ async fn manufacturing_flow() -> E2eResult<()> {
         .unwrap_or(1);
 
     // Subassembly + FG shells (created in e2e_03, qty 0 until this flow)
-    // let sa_ctrl =
-    //     extract_uuid(find_item(&inv, selected_sa(0).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
-    // let sa_prop =
-    //     extract_uuid(find_item(&inv, selected_sa(1).as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     let fg_uuid =
         extract_uuid(find_item(&inv, selected_fg().as_str())?, &["uuid"]).map_err(|e| e.to_string())?;
     println!("✓ SA0={} SA1={} FG={} ({})", selected_sa(0), selected_sa(1), selected_fg(), fg_uuid);
@@ -587,6 +583,9 @@ async fn manufacturing_flow() -> E2eResult<()> {
     // 1. Work centers (labor rate + allocation base for OH)
     // =========================================================================
     let line = product_line::active();
+    let production_qty = product_line::pilot_qty(&line);
+    let production_qty_f = production_qty as f64;
+    let production_qty_str = production_qty.to_string();
     let work_centers = product_line::expand_work_centers(&line);
     
     assert!(
@@ -848,7 +847,8 @@ async fn manufacturing_flow() -> E2eResult<()> {
             json!({
                 "order_number": order_no,
                 "product_item_uuid": fg_uuid,
-                "quantity_ordered": "10",
+                // "quantity_ordered": "10",
+                "quantity_ordered": production_qty_str,
                 "start_date": "2026-01-15",
                 "expected_completion_date": "2026-01-25"
             }),
@@ -860,7 +860,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
     println!("✓ production order {order_no} uuid={po_uuid}");
 
     // Ensure leaf RMs cover build of qty 10 (JSON demand, not hard-coded SKUs)
-    restock_rms_for_qty(&mut ctx, &inv, 10.0)
+    restock_rms_for_qty(&mut ctx, &inv, production_qty_f)
         .await
         .map_err(|e| format!("restock before SA manufacture: {e}"))?;
 
@@ -875,7 +875,8 @@ async fn manufacturing_flow() -> E2eResult<()> {
         manufacture_into_warehouse(
             &ctx,
             product_uuid,
-            "10",
+            // "10",
+            production_qty_str.as_str(),
             warehouse_serial,
             sku,
         )
@@ -938,8 +939,8 @@ async fn manufacturing_flow() -> E2eResult<()> {
     // =========================================================================
     let rate_map = labor_rate_map(&work_centers);
     let expected_applied_labor =
-        expected_applied_labor_from_routing(&fg_routing.ops, &rate_map, 10.0);
-    let expected_routing_hours = expected_routing_hours(&fg_routing.ops, 10.0);
+        expected_applied_labor_from_routing(&fg_routing.ops, &rate_map, production_qty_f);
+    let expected_routing_hours = expected_routing_hours(&fg_routing.ops, production_qty_f);
     // OH rate from the period rate created above: 12_000_000 / 800 = 15_000 per hour
     let expected_applied_oh = expected_routing_hours * 15_000.0;
 
@@ -1050,7 +1051,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
             "/api/manufacturing/complete-production",
             json!({
                 "production_order_uuid": po_uuid,
-                "completed_quantity": "99"
+                "completed_quantity": production_qty + 1
             }),
         )
         .await
@@ -1064,7 +1065,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
             "/api/manufacturing/complete-production",
             json!({
                 "production_order_uuid": po_uuid,
-                "completed_quantity": "10"
+                "completed_quantity": production_qty_str
             }),
         )
         .await
@@ -1073,7 +1074,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
     let status = body["data"]["status"].as_str().unwrap_or("");
     assert_eq!(status, "Completed", "expected Completed, got {status}");
     let qty_done = dec(&body["data"]["quantity_completed"]);
-    assert_approx(qty_done, 10.0, 0.001, "quantity_completed");
+    assert_approx(qty_done, production_qty_f, 0.001, "quantity_completed");
     println!("✓ production completed → FG qty=10");
 
     // FG inventory should show finished goods on hand
@@ -1095,7 +1096,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
             .unwrap_or(&fg["quantity"].clone()));
         // quantity field names vary; only assert if present
         if q > 0.0 {
-            assert!(q >= 10.0 - 0.01, "FG on hand expected ≥10, got {q}");
+            assert!(q >= production_qty_f - 0.01, "FG on hand expected ≥10, got {q}");
             println!("✓ FG inventory on hand ≥ 10 ({q})");
         }
     }
