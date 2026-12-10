@@ -755,6 +755,22 @@ pub fn pilot_sa_codes(line: &ProductLine) -> Vec<String> {
 }
 
 
+
+/// Convert product-currency amounts into books currency for ledger posts.
+/// Seed rate only (not a market feed). USD→UGX defaults to 3700.
+pub fn fx_rate(from: &str, to: &str) -> f64 {
+    if from.eq_ignore_ascii_case(to) {
+        return 1.0;
+    }
+    if from.eq_ignore_ascii_case("USD") && to.eq_ignore_ascii_case("UGX") {
+        return 3700.0;
+    }
+    if from.eq_ignore_ascii_case("UGX") && to.eq_ignore_ascii_case("USD") {
+        return 1.0 / 3700.0;
+    }
+    1.0
+}
+
 #[cfg(test)]
 mod unit {
     use super::*;

@@ -1,5 +1,4 @@
 pub mod client;
-pub mod company_seed;
 pub mod context;
 pub mod fixtures;
 pub mod product_line;

@@ -274,9 +274,9 @@ impl TestContext {
 
     /// Period factory + admin opex from the **active product-line JSON**
     /// (`plant_overheads` + `admin_overheads`), scaled and FX-converted into
-    /// the books currency (UGX). `company_seed.operating_costs` is no longer used.
+    /// the books currency (UGX). Company-seed opex is gone; product JSON is the only source.
     pub async fn post_operating_costs(&self) -> Result<()> {
-        use crate::common::{company_seed, product_line};
+        use crate::common::product_line;
 
         let bank = self
             .account_uuid("110200")
@@ -298,7 +298,7 @@ impl TestContext {
                     .and_then(|c| c.as_str())
             })
             .unwrap_or(books);
-        let fx = company_seed::fx_rate(product_ccy, books);
+        let fx = product_line::fx_rate(product_ccy, books);
 
         let mut specs: Vec<(String, String, f64, f64)> = Vec::new();
         // (coa, name, monthly_at_scale_1, scale_exponent)
