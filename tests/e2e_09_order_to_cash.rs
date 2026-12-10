@@ -154,7 +154,7 @@ async fn order_to_cash() -> E2eResult<()> {
                 "items": [{
                     "stock_item_id": stock_item_id,
                     "description": format!("{fg_sku} finished good"),
-                    "quantity": "10",
+                    "quantity": "238",
                     "unit_price": "0",
                     "markup_percent": "40",
                     "tax_rate": "18"
