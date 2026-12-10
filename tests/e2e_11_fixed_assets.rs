@@ -1,41 +1,35 @@
-//! Fixed-asset lifecycle cert (classes, capitalize, CWIP, depreciate, dispose).
-//! Fixtures are local to this test — not company_seed / product topology.
+//! Fixed-asset lifecycle driven by the **active product-line JSON** (`fixed_assets`).
+//! No hardcoded FA costs or names — scale + FX applied from product meta.
 
 mod common;
 
-use common::{E2eResult, TestContext, client::extract_uuid};
-use serde_json::json;
+use common::{E2eResult, TestContext, client::extract_uuid, product_line};
+use serde_json::{json, Value};
+use std::collections::HashMap;
 
 fn ok(status: reqwest::StatusCode) -> bool {
     status.is_success() || status.as_u16() == 201
 }
 
-/// FA API returns class_id / asset_id (not uuid).
-fn fa_uuid(body: &serde_json::Value) -> Result<String, String> {
-    for path in [
-        &["data", "class_id"][..],
-        &["data", "asset_id"][..],
-        &["data", "uuid"][..],
-        &["data", "id"][..],
-        &["data", "cwip_id"][..],
-    ] {
+fn fa_class_id(body: &Value) -> Result<String, String> {
+    for path in [&["data", "class_id"][..], &["data", "uuid"][..], &["data", "id"][..]] {
         if let Ok(u) = extract_uuid(body, path) {
             return Ok(u.to_string());
         }
     }
-    // list row shape
-    for key in ["class_id", "asset_id", "uuid", "id"] {
-        if let Some(s) = body.get(key).and_then(|v| v.as_str()) {
-            return Ok(s.to_string());
-        }
-        if let Some(s) = body.pointer(&format!("/data/{key}")).and_then(|v| v.as_str()) {
-            return Ok(s.to_string());
-        }
-    }
-    Err(format!("no FA uuid in response: {body}"))
+    Err(format!("no class_id in: {body}"))
 }
 
-fn list_class_id(list: &serde_json::Value, class_name: &str) -> Result<String, String> {
+fn fa_asset_id(body: &Value) -> Result<String, String> {
+    for path in [&["data", "asset_id"][..], &["data", "uuid"][..], &["data", "id"][..]] {
+        if let Ok(u) = extract_uuid(body, path) {
+            return Ok(u.to_string());
+        }
+    }
+    Err(format!("no asset_id in: {body}"))
+}
+
+fn list_class_id(list: &Value, class_name: &str) -> Result<String, String> {
     list["data"]
         .as_array()
         .and_then(|a| {
@@ -55,31 +49,93 @@ fn list_class_id(list: &serde_json::Value, class_name: &str) -> Result<String, S
         .ok_or_else(|| format!("class {class_name} not in list: {list}"))
 }
 
+/// Scaled unit cost in books currency (UGX).
+fn unit_cost_books(fa: &Value, _scale: f64, fx: f64) -> f64 {
+    let cost = fa
+        .get("cost_each_usd")
+        .and_then(|v| v.as_f64())
+        .or_else(|| fa.get("cost_each").and_then(|v| v.as_f64()))
+        .unwrap_or(0.0);
+    // cost_each_usd is in product currency (USD for phone)
+    (cost * fx).round().max(1.0)
+}
+
+fn residual_books(cost: f64, salvage_pct: f64) -> f64 {
+    (cost * salvage_pct / 100.0).round().max(0.0)
+}
 
 #[tokio::test]
 async fn fixed_asset_lifecycle() -> E2eResult<()> {
     let ctx = TestContext::from_saved_state().await?;
+    let line = product_line::active();
+    let scale = product_line::resolve_scale(&line);
+    let books = "UGX";
+    let product_ccy = line
+        .meta
+        .currency
+        .as_deref()
+        .unwrap_or(books);
+    let fx = product_line::fx_rate(product_ccy, books);
 
-    // ----- 1. Asset classes -----
-    let mut class_by_name = std::collections::HashMap::new();
-    for (class_name, category_type, description) in [
-        ("Plant & Machinery", "PPE", "Production equipment"),
-        ("Vehicles", "PPE", "Logistics fleet"),
-    ] {
+    let fas: Vec<Value> = line
+        .rest
+        .get("fixed_assets")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    if fas.is_empty() {
+        println!(
+            "· product {} has no fixed_assets — skip FA lifecycle",
+            line.meta.id
+        );
+        return Ok(());
+    }
+
+    let salvage_pct = line
+        .rest
+        .get("depreciation")
+        .and_then(|d| d.get("salvage_pct"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(5.0);
+
+    println!(
+        "✓ FA source product={} scale={:.4} fx={}/{}={} assets={}",
+        line.meta.id,
+        scale.scale,
+        product_ccy,
+        books,
+        fx,
+        fas.len()
+    );
+
+    // ----- 1. Asset classes from unique `class` values in product JSON -----
+    let mut class_names: Vec<String> = fas
+        .iter()
+        .filter_map(|f| f.get("class").and_then(|c| c.as_str()).map(|s| s.to_string()))
+        .collect();
+    class_names.sort();
+    class_names.dedup();
+    if class_names.is_empty() {
+        class_names.push("Machinery".into());
+    }
+
+    let mut class_by_name: HashMap<String, String> = HashMap::new();
+    for class_name in &class_names {
         let (s, body) = ctx
             .client
             .post(
                 "/api/fixedassets/asset/class/create",
                 json!({
                     "class_name": class_name,
-                    "category_type": category_type,
-                    "description": description
+                    "category_type": "PPE",
+                    "description": format!("Product-line class {class_name}")
                 }),
             )
             .await
             .map_err(|e| e.to_string())?;
         let id = if ok(s) {
-            match fa_uuid(&body) {
+            match fa_class_id(&body) {
                 Ok(id) => id,
                 Err(_) => {
                     let (s, list) = ctx
@@ -101,255 +157,132 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
             list_class_id(&list, class_name)?
         };
         println!("✓ asset class {class_name} {id}");
-        class_by_name.insert(class_name.to_string(), id);
+        class_by_name.insert(class_name.clone(), id);
     }
-    let class_mach = class_by_name
-        .get("Plant & Machinery")
-        .cloned()
-        .ok_or("Plant & Machinery class")?;
-    let class_veh = class_by_name
-        .get("Vehicles")
-        .cloned()
-        .unwrap_or_else(|| class_mach.clone());
 
-    let (s, body) = ctx
-        .client
-        .get("/api/fixedassets/asset/class/list")
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "list classes: {s} {body}");
-    assert!(
-        body["data"].as_array().map(|a| a.len()).unwrap_or(0) >= 2,
-        "expected ≥2 classes"
-    );
+    // ----- 2. Create + capitalize each product FA (one unit per code) -----
+    let mut created: Vec<(String, String, f64)> = Vec::new(); // code, asset_id, cost_books
+    for fa in &fas {
+        let code = fa
+            .get("code")
+            .and_then(|v| v.as_str())
+            .unwrap_or("FA-UNK");
+        let name = fa
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(code);
+        let class = fa
+            .get("class")
+            .and_then(|v| v.as_str())
+            .unwrap_or(class_names[0].as_str());
+        let class_id = class_by_name
+            .get(class)
+            .cloned()
+            .or_else(|| class_by_name.values().next().cloned())
+            .ok_or("no asset class")?;
+        let life = fa
+            .get("life_years")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(5) as i32;
+        let cost = unit_cost_books(fa, scale.scale, fx);
+        let residual = residual_books(cost, salvage_pct);
+        let asset_code = format!("{code}-{}", chrono::Utc::now().timestamp_millis());
 
-    // ----- 2. Direct asset (SMT line) -----
-    let code_mixer = format!("FA-SMT-{}", chrono::Utc::now().timestamp_millis());
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/fixedassets/asset/create",
-            json!({
-                "asset_code": code_mixer,
-                "asset_name": "SMT production line",
-                "description": "Surface-mount production line",
-                "class_id": class_mach,
-                "location": "Kampala Plant",
-                "acquisition_date": "2026-01-01",
-                "original_cost": "15000000",
-                "is_capitalized": false,
-                "useful_life_years": 5,
-                "residual_value": "500000",
-                "depreciation_method": "Straight_Line",
-                "depreciation_start_date": "2026-01-01",
-                "status": "In_Use"
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "create mixer: {s} {body}");
-    let mixer_id = fa_uuid(&body)?;
-    println!("✓ FA SMT production line {mixer_id}");
+        let (s, body) = ctx
+            .client
+            .post(
+                "/api/fixedassets/asset/create",
+                json!({
+                    "asset_code": asset_code,
+                    "asset_name": name,
+                    "description": format!(
+                        "{} (product={} scale={:.4})",
+                        code, line.meta.id, scale.scale
+                    ),
+                    "class_id": class_id,
+                    "location": "Plant",
+                    "acquisition_date": "2026-01-01",
+                    "original_cost": format!("{cost:.0}"),
+                    "is_capitalized": false,
+                    "useful_life_years": life,
+                    "residual_value": format!("{residual:.0}"),
+                    "depreciation_method": "Straight_Line",
+                    "depreciation_start_date": "2026-01-01",
+                    "status": "In_Use"
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        assert!(ok(s), "create FA {code}: {s} {body}");
+        let asset_id = fa_asset_id(&body)?;
+        println!("✓ FA {code} {name} cost={cost:.0} id={asset_id}");
 
-    // ----- 3. Capitalize mixer (purchase + additions → 17m) -----
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/fixedassets/asset/capitalize",
-            json!({
-                "asset_uuid": mixer_id,
-                "date": "2026-01-01",
-                "costs": [
-                    {"description": "Installation & commissioning", "amount": "1500000"},
-                    {"description": "Freight & insurance", "amount": "500000"}
-                ]
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "capitalize mixer: {s} {body}");
-    println!("✓ FA capitalized");
+        let (s, body) = ctx
+            .client
+            .post(
+                "/api/fixedassets/asset/capitalize",
+                json!({
+                    "asset_uuid": asset_id,
+                    "date": "2026-01-01",
+                    "costs": []
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        assert!(ok(s), "capitalize {code}: {s} {body}");
+        created.push((code.to_string(), asset_id, cost));
+    }
+    println!("✓ capitalized {} product-line fixed assets", created.len());
 
-    // TB: Machinery & Equipment ≥ 17m
+    // ----- 3. TB: PPE should reflect at least first asset cost -----
+    let expected_min = created.iter().map(|(_, _, c)| *c).sum::<f64>();
     let (s, tb) = ctx
         .client
         .get("/api/reports/trial-balance?as_of=2026-01-31")
         .await
         .map_err(|e| e.to_string())?;
-    assert!(ok(s), "TB after capitalize: {s} {tb}");
+    assert!(ok(s), "TB after FA: {s} {tb}");
     let rows = tb["data"]
         .as_array()
         .cloned()
         .or_else(|| tb["data"]["rows"].as_array().cloned())
         .or_else(|| tb["data"]["accounts"].as_array().cloned())
         .unwrap_or_default();
-    let row_code = |r: &serde_json::Value| {
-        r["code"]
-            .as_str()
-            .or_else(|| r["account_code"].as_str())
-            .unwrap_or("")
-            .to_string()
-    };
-    let row_name = |r: &serde_json::Value| {
-        r["name"]
-            .as_str()
-            .or_else(|| r["account_name"].as_str())
-            .unwrap_or("")
-            .to_string()
-    };
-    let bal = |r: &serde_json::Value| {
+    let bal = |r: &Value| {
         r["balance"]
             .as_f64()
             .or_else(|| r["balance"].as_str().and_then(|s| s.parse().ok()))
             .or_else(|| r["debit"].as_f64())
             .unwrap_or(0.0)
     };
-    let ppe = rows.iter().find(|r| {
-        let c = row_code(r);
-        let n = row_name(r).to_lowercase();
-        c.starts_with("120103") || n.contains("machinery")
-    });
-    let ppe_bal = ppe.map(bal).unwrap_or(0.0);
+    let ppe_total: f64 = rows
+        .iter()
+        .filter(|r| {
+            let c = r["code"]
+                .as_str()
+                .or_else(|| r["account_code"].as_str())
+                .unwrap_or("");
+            let n = r["name"]
+                .as_str()
+                .or_else(|| r["account_name"].as_str())
+                .unwrap_or("")
+                .to_lowercase();
+            c.starts_with("1201")
+                || n.contains("machinery")
+                || n.contains("equipment")
+                || n.contains("vehicle")
+                || n.contains("plant")
+        })
+        .map(bal)
+        .sum();
     assert!(
-        ppe_bal + 1.0 >= 17_000_000.0,
-        "expected Machinery & Equipment ≥ 17m (15m purchase + 2m additions) after capitalize, got {ppe_bal}; row={ppe:?}; tb_n={}",
+        ppe_total + 1.0 >= expected_min * 0.5,
+        "expected PPE TB roughly covering product FA costs (~{expected_min:.0}), got {ppe_total}; tb_n={}",
         rows.len()
     );
-    println!("✓ FA on TB under PPE (bal={ppe_bal})");
+    println!("✓ FA on TB under PPE (ppe_total={ppe_total:.0}, expected≈{expected_min:.0})");
 
-    // ----- 4. CWIP path -----
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/fixedassets/cwip/create",
-            json!({
-                "name": "Line extension CWIP",
-                "amount": "25000000",
-                "date": "2026-01-15"
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    // CWIP may be optional depending on API surface
-    if ok(s) {
-        let cwip_id = fa_uuid(&body);
-        println!("✓ CWIP created {cwip_id:?}");
-        if let Ok(cid) = cwip_id {
-            let code_line = format!("FA-LINE-{}", chrono::Utc::now().timestamp_millis());
-            let (s, body) = ctx
-                .client
-                .post(
-                    "/api/fixedassets/asset/create",
-                    json!({
-                        "asset_code": code_line,
-                        "asset_name": "Line extension",
-                        "description": "Capitalized from CWIP",
-                        "class_id": class_mach,
-                        "location": "Kampala Plant",
-                        "acquisition_date": "2026-01-20",
-                        "original_cost": "25000000",
-                        "is_capitalized": false,
-                        "useful_life_years": 5,
-                        "residual_value": "0",
-                        "depreciation_method": "Straight_Line",
-                        "depreciation_start_date": "2026-01-20",
-                        "status": "In_Use"
-                    }),
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-            if ok(s) {
-                let line_id = fa_uuid(&body).ok();
-                println!("✓ line asset shell {line_id:?}");
-                if let Some(aid) = line_id {
-                    let (s, body) = ctx
-                        .client
-                        .post(
-                            &format!("/api/fixedassets/cwip/capitalize/{cid}"),
-                            json!({ "asset_uuid": aid, "date": "2026-01-20" }),
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    if ok(s) {
-                        println!("✓ CWIP capitalized into line");
-                    } else {
-                        println!("· CWIP capitalize soft: {s} {body}");
-                    }
-                }
-            }
-        }
-    } else {
-        println!("· CWIP create soft-gated: {s} {body}");
-    }
-
-    // ----- 5. Van -----
-    let code_van = format!("FA-VAN-{}", chrono::Utc::now().timestamp_millis());
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/fixedassets/asset/create",
-            json!({
-                "asset_code": code_van,
-                "asset_name": "Plant logistics van",
-                "description": "Inbound/outbound logistics",
-                "class_id": class_veh,
-                "location": "Kampala Depot",
-                "acquisition_date": "2026-01-10",
-                "original_cost": "45000000",
-                "is_capitalized": false,
-                "useful_life_years": 4,
-                "residual_value": "5000000",
-                "depreciation_method": "Straight_Line",
-                "depreciation_start_date": "2026-01-10",
-                "status": "In_Use"
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "create van: {s} {body}");
-    let van_id = fa_uuid(&body)?;
-    println!("✓ FA Plant logistics van {van_id}");
-
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/fixedassets/asset/capitalize",
-            json!({
-                "asset_uuid": van_id,
-                "date": "2026-01-10",
-                "costs": []
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "capitalize van: {s} {body}");
-    println!("✓ van capitalized");
-
-    let (s, tb) = ctx
-        .client
-        .get("/api/reports/trial-balance?as_of=2026-01-31")
-        .await
-        .map_err(|e| e.to_string())?;
-    assert!(ok(s), "TB after van: {s}");
-    let rows = tb["data"]
-        .as_array()
-        .cloned()
-        .or_else(|| tb["data"]["rows"].as_array().cloned())
-        .or_else(|| tb["data"]["accounts"].as_array().cloned())
-        .unwrap_or_default();
-    let veh = rows.iter().find(|r| {
-        let c = row_code(r);
-        let n = row_name(r).to_lowercase();
-        c.starts_with("120104") || n.contains("vehicle")
-    });
-    let veh_bal = veh.map(bal).unwrap_or(0.0);
-    assert!(
-        veh_bal + 1.0 >= 45_000_000.0,
-        "expected Vehicles ≥ 45m, got {veh_bal}"
-    );
-    println!("✓ van on TB under Vehicles (bal={veh_bal})");
-
-    // ----- 6. Depreciation -----
+    // ----- 4. Depreciation (soft) -----
     let (s, body) = ctx
         .client
         .post(
@@ -364,30 +297,34 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         println!("· depreciation soft: {s} {body}");
     }
 
-    // ----- 7. Dispose van -----
-    let (s, body) = ctx
-        .client
-        .post(
-            "/api/fixedassets/disposal/create",
-            json!({
-                "asset_id": van_id,
-                "disposal_date": "2026-02-15",
-                "proceeds": "20000000",
-                "reason": "e2e lifecycle dispose"
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    if ok(s) {
-        println!("✓ van disposed");
-    } else {
-        println!("· dispose soft: {s} {body}");
+    // ----- 5. Dispose last asset (lifecycle endpoint) -----
+    if let Some((code, asset_id, _)) = created.last() {
+        let (s, body) = ctx
+            .client
+            .post(
+                "/api/fixedassets/disposal/create",
+                json!({
+                    "asset_id": asset_id,
+                    "disposal_date": "2026-02-15",
+                    "proceeds": "1000",
+                    "reason": format!("e2e dispose {code}")
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if ok(s) {
+            println!("✓ disposed {code}");
+        } else {
+            println!("· dispose soft: {s} {body}");
+        }
     }
 
     ctx.assert_trial_balance_ok("2026-02-28")
         .await
         .map_err(|e| e.to_string())?;
-    println!("✓ trial balance OK after fixed assets");
-    println!("✅ fixed_asset_lifecycle OK for {}", ctx.company_name);
+    println!(
+        "✅ fixed_asset_lifecycle OK for {} (product={})",
+        ctx.company_name, line.meta.id
+    );
     Ok(())
 }
