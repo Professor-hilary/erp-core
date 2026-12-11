@@ -1075,7 +1075,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
     assert_eq!(status, "Completed", "expected Completed, got {status}");
     let qty_done = dec(&body["data"]["quantity_completed"]);
     assert_approx(qty_done, production_qty_f, 0.001, "quantity_completed");
-    println!("✓ production completed → FG qty=10");
+    println!("✓ production completed");
 
     // FG inventory should show finished goods on hand
     let (s, inv) = ctx
