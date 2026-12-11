@@ -1,0 +1,1 @@
+Delete tests/e2e_18_mfg_reports.rs — manufacturing reports live in e2e_14 now.

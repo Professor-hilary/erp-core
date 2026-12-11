@@ -9,6 +9,7 @@ use crate::{
     models::manufacturing::*,
     state::AppState,
 };
+use axum::extract::Query;
 use axum::{
     Extension, Router,
     extract::{Path, State},
@@ -97,6 +98,12 @@ pub fn router() -> Router<Arc<AppState>> {
         .route(
             "/labour/report/operation-efficiency/{order_uuid}",
             get(op_efficiency_one_route),
+
+        .route("/report/order-cost/{order_uuid}", get(report_order_cost_route))
+        .route("/report/wip", get(report_wip_route))
+        .route("/report/cost-applications", get(report_cost_apps_route))
+        .route("/report/production-volume", get(report_prod_volume_route))
+        .route("/report/variances", get(report_variances_route))
         )
         .route("/attendance/upsert", post(upsert_attendance_route))
         .route("/labour/reconcile", get(labour_reconcile_route))

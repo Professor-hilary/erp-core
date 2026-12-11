@@ -1,4 +1,3 @@
-// src/models/mod.rs
 pub mod account;
 pub mod capital;
 pub mod company;
@@ -9,6 +8,7 @@ pub mod fixed_assets;
 pub mod inventory;
 pub mod investment;
 pub mod manufacturing;
+pub mod mfg_reports;
 pub mod payroll;
 pub mod reports;
 pub mod transaction;
