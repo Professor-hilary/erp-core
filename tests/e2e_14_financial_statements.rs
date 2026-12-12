@@ -64,6 +64,115 @@ fn print_section(title: &str) {
 }
 
 
+
+fn indent_depth(code: &str) -> usize {
+    let digits: String = code.chars().take_while(|c| c.is_ascii_digit()).collect();
+    match digits.len() {
+        0..=2 => 0,
+        3 => 1,
+        4 => 2,
+        5 => 3,
+        _ => 4,
+    }
+}
+
+fn render_tree_rows(body: &Value, title: &str) {
+    print_section(title);
+    let rows = data_array(body);
+    if rows.is_empty() {
+        // nested node tree
+        if let Some(arr) = body.get("data").and_then(|d| d.as_array()) {
+            for n in arr {
+                render_node(n, 0);
+            }
+        } else if let Some(obj) = body.get("data") {
+            println!("{}", serde_json::to_string_pretty(obj).unwrap_or_default());
+        }
+        return;
+    }
+    // flat trial-balance style
+    if rows.first().map(|r| r.get("debit").is_some() || r.get("balance").is_some()).unwrap_or(false) {
+        println!(
+            "{:<10} {:<40} {:>14} {:>14} {:>14}",
+            "Code", "Account", "Debit", "Credit", "Balance"
+        );
+        println!("{}", "-".repeat(96));
+        let mut td = 0.0;
+        let mut tc = 0.0;
+        for r in rows {
+            let code = s(r, "code");
+            let name = {
+                let n = s(r, "name");
+                if n.is_empty() { s(r, "account_name") } else { n }
+            };
+            let debit = s(r, "debit");
+            let credit = s(r, "credit");
+            let bal = s(r, "balance");
+            let d = parse_amount(&debit);
+            let c = parse_amount(&credit);
+            td += d;
+            tc += c;
+            println!(
+                "{:<10} {:<40} {:>14} {:>14} {:>14}",
+                code,
+                name.chars().take(40).collect::<String>(),
+                fmt_money(&debit),
+                fmt_money(&credit),
+                fmt_money(&bal)
+            );
+        }
+        println!("{}", "-".repeat(96));
+        println!(
+            "{:<10} {:<40} {:>14} {:>14}",
+            "",
+            "TOTALS",
+            fmt_money(&format!("{td}")),
+            fmt_money(&format!("{tc}"))
+        );
+        return;
+    }
+    // generic key dump
+    for r in rows {
+        println!("{}", serde_json::to_string(r).unwrap_or_default());
+    }
+}
+
+fn render_node(n: &Value, depth: usize) {
+    let pad = "  ".repeat(depth);
+    let code = s(n, "code");
+    let name = s(n, "name");
+    let amount = s(n, "amount");
+    let bal = s(n, "balance");
+    let val = if !amount.is_empty() { amount } else { bal };
+    println!(
+        "{pad}{code:<8} {name:<50} {:>18}",
+        fmt_money(&val)
+    );
+    if let Some(children) = n.get("children").and_then(|c| c.as_array()) {
+        for c in children {
+            render_node(c, depth + 1);
+        }
+    }
+}
+
+fn render_report(path: &str, body: &Value) {
+    let title = if path.contains("trial-balance") {
+        "TRIAL BALANCE"
+    } else if path.contains("balancesheet") {
+        "STATEMENT OF FINANCIAL POSITION (Balance Sheet)"
+    } else if path.contains("income") {
+        "STATEMENT OF COMPREHENSIVE INCOME (P&L)"
+    } else if path.contains("cashflow") {
+        "STATEMENT OF CASH FLOWS"
+    } else if path.contains("change-of-equity") {
+        "STATEMENT OF CHANGES IN EQUITY"
+    } else {
+        path
+    };
+    render_tree_rows(body, title);
+}
+
+
 #[tokio::test]
 async fn financial_statements_smoke() -> E2eResult<()> {
     let ctx = TestContext::from_saved_state().await?;
