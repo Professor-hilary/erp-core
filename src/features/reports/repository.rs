@@ -1777,7 +1777,7 @@ impl ReportRepository for PostgresReportRepo {
         .bind(wip_account)
         .fetch_all(tenant_pool)
         .await
-        .map_err(|e| AppError::Database(e.to_string()))?;
+        .map_err(|e| AppError::Database(e))?;
         Ok(rows)
     }
     
@@ -1800,7 +1800,7 @@ impl ReportRepository for PostgresReportRepo {
         .bind(order_number)
         .fetch_all(tenant_pool)
         .await
-        .map_err(|e| AppError::Database(e.to_string()))?;
+        .map_err(|e| AppError::Database(e))?;
         Ok(rows)
     }
 
@@ -1820,7 +1820,7 @@ impl ReportRepository for PostgresReportRepo {
         .bind(to)
         .fetch_all(tenant_pool)
         .await
-        .map_err(|e| AppError::Database(e.to_string()))?;
+        .map_err(|e| AppError::Database(e))?;
         Ok(rows)
     }
 
@@ -1839,7 +1839,7 @@ impl ReportRepository for PostgresReportRepo {
 	     .bind(wip_account)
 	     .fetch_all(tenant_pool)
 	     .await
-	     .map_err(|e| AppError::Database(e.to_string()))?;
+	     .map_err(|e| AppError::Database(e))?;
 	     Ok(rows)
 	 }
 
