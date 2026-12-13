@@ -47,19 +47,19 @@ fn fmt_money(raw: &str) -> String {
 
 fn print_header(title: &str) {
     println!();
-    println!("{}", "=".repeat(92));
+    println!("{}", "=".repeat(115));
     println!("{title}");
-    println!("{}", "=".repeat(92));
+    println!("{}", "=".repeat(115));
 }
 
 /// Flat trial balance: Code | Account | Debit | Credit | Balance
 fn print_trial_balance(body: &Value) {
     print_header("TRIAL BALANCE");
     println!(
-        "{:<10} {:<40} {:>14} {:>14} {:>14}",
+        "{:<10} {:<40} {:>20} {:>20} {:>20}",
         "Code", "Account", "Debit", "Credit", "Balance"
     );
-    println!("{}", "-".repeat(92));
+    println!("{}", "-".repeat(115));
     let mut td = 0.0;
     let mut tc = 0.0;
     for r in data_array(body) {
@@ -68,7 +68,7 @@ fn print_trial_balance(body: &Value) {
         td += parse_amount(&debit);
         tc += parse_amount(&credit);
         println!(
-            "{:<10} {:<40} {:>14} {:>14} {:>14}",
+            "{:<10} {:<40} {:>20} {:>20} {:>20}",
             s(r, "code"),
             {
                 let n = s(r, "name");
@@ -79,9 +79,9 @@ fn print_trial_balance(body: &Value) {
             fmt_money(&s(r, "balance")),
         );
     }
-    println!("{}", "-".repeat(92));
+    println!("{}", "-".repeat(115));
     println!(
-        "{:<10} {:<40} {:>14} {:>14} {:>14}",
+        "{:<10} {:<40} {:>20} {:>20} {:>20}",
         "",
         "TOTALS",
         fmt_money(&td.to_string()),
@@ -138,7 +138,7 @@ fn print_tree_statement(title: &str, body: &Value) {
 fn print_equity_change(body: &Value) {
     print_header("STATEMENT OF CHANGES IN EQUITY");
     println!(
-        "{:<10} {:<24} {:>14} {:>16} {:>14} {:>14}",
+        "{:<10} {:<24} {:>20} {:>16} {:>20} {:>20}",
         "Code",
         "Component",
         "Opening",
@@ -146,10 +146,10 @@ fn print_equity_change(body: &Value) {
         "Profit",
         "Closing"
     );
-    println!("{}", "-".repeat(100));
+    println!("{}", "-".repeat(115));
     for r in data_array(body) {
         println!(
-            "{:<10} {:<24} {:>14} {:>16} {:>14} {:>14}",
+            "{:<10} {:<24} {:>20} {:>16} {:>20} {:>20}",
             s(r, "code"),
             {
                 let n = s(r, "name");
@@ -161,7 +161,7 @@ fn print_equity_change(body: &Value) {
             fmt_money(&s(r, "closing")),
         );
     }
-    println!("{}", "-".repeat(100));
+    println!("{}", "-".repeat(115));
     println!(
         "(Each row: Opening + Issues/contrib + Profit = Closing. TOTAL row sums the components.)"
     );
