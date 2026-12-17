@@ -1,40 +1,14 @@
-# Fix migration 8: return type mismatch
+# Fix null labor_variance decode on order-costs
 
-## Cause
-`get_cost_of_goods_manufactured` (and WIP recon) did:
+Orders without posted variances return NULL for `material_usage_variance` /
+`labor_efficiency_variance` / `overhead_variance`. sqlx refused to decode into
+`BigDecimal`.
 
-```sql
-SELECT * FROM (SELECT seq, description, amount ...) s
-```
+1. Replace `src/models/reports.rs` (variance fields → `Option<BigDecimal>`).
+2. Run SQL on the **current** tenant (and fold COALESCE into `08_reporting.sql`):
 
-while `RETURNS TABLE (description text, amount numeric)` — **3 columns vs 2**.
-PostgreSQL: `return type mismatch in function declared to return record`.
-
-## Fix
-Outer select must be only the declared columns:
-
-```sql
-SELECT description, amount FROM (SELECT seq, description, amount ...) s ORDER BY seq;
-```
-
-## Apply
-
-### A) Source tree (new tenants)
-1. In `migrations/tenant/08_reporting.sql`, **replace** the existing
-   `reporting.get_cost_of_goods_manufactured` body with the version in
-   `08_reporting_mfg_functions.sql` (or replace the whole manufacturing section
-   with that file after the balance-sheet-compare function).
-2. Ensure no second COGM definition remains.
-3. `DROP FUNCTION` lines are safe for migrate-from-scratch (function does not exist yet).
-
-### B) Quick test
 ```bash
-# optional: wipe leftover tenant DBs from failed creates
-# psql -p 5433 -U master_user -c "SELECT datname FROM pg_database WHERE datname LIKE 'tenant_%';"
-
-cargo test --test e2e_01_onboarding -- --nocapture
+psql "$TENANT_URL" -f migrations/tenant/fix_null_variances.sql
+# or apply CREATE OR REPLACE into 08 for new companies
+cargo test --test e2e_14_financial_statements -- --nocapture
 ```
-
-If a previous failed create left a half-migrated DB and `CREATE DATABASE` is ignored
-by slug reuse, set `E2E_FRESH_TENANT=1` (if you applied that provisioner patch) or
-drop the `tenant_*` database manually.

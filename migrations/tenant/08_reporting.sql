@@ -872,6 +872,7 @@ AS $$
     ORDER BY seq;
 $$;
 
+
 CREATE OR REPLACE FUNCTION reporting.get_production_order_costs(
     p_start_date date,
     p_end_date date,
@@ -904,21 +905,21 @@ AS $$
         ocs.quantity_ordered,
         ocs.quantity_completed,
         ocs.status,
-        ocs.actual_material,
+        COALESCE(ocs.actual_material, 0),
         COALESCE(NULLIF(ocs.actual_labor, 0), ocs.applied_labor, 0) AS labor_cost,
-        ocs.applied_overhead,
-        ocs.actual_overhead,
+        COALESCE(ocs.applied_overhead, 0),
+        COALESCE(ocs.actual_overhead, 0),
         (
-            ocs.actual_material
+            COALESCE(ocs.actual_material, 0)
             + COALESCE(NULLIF(ocs.actual_labor, 0), ocs.applied_labor, 0)
-            + ocs.applied_overhead
+            + COALESCE(ocs.applied_overhead, 0)
         )::numeric(18, 2) AS actual_total_cost,
         ocs.standard_unit_cost,
         ocs.actual_unit_cost,
-        ocs.material_usage_variance,
-        ocs.labor_efficiency_variance,
-        ocs.overhead_variance,
-        ocs.total_variance
+        COALESCE(ocs.material_usage_variance, 0),
+        COALESCE(ocs.labor_efficiency_variance, 0),
+        COALESCE(ocs.overhead_variance, 0),
+        COALESCE(ocs.total_variance, 0)
     FROM manufacturing.order_cost_summary ocs
     JOIN manufacturing.production_orders po ON po.order_number = ocs.order_number
     WHERE (
@@ -947,6 +948,133 @@ AS $$
     )
     ORDER BY ocs.order_number;
 $$;
+-- CREATE OR REPLACE FUNCTION reporting.get_production_order_costs(
+--     p_start_date date,
+--     p_end_date date,
+--     p_order_number text DEFAULT NULL
+-- )
+-- RETURNS TABLE (
+--     order_number text,
+--     product_name text,
+--     quantity_ordered numeric,
+--     quantity_completed numeric,
+--     status text,
+--     actual_material numeric,
+--     labor_cost numeric,
+--     applied_overhead numeric,
+--     actual_overhead numeric,
+--     actual_total_cost numeric,
+--     standard_unit_cost numeric,
+--     actual_unit_cost numeric,
+--     material_variance numeric,
+--     labor_variance numeric,
+--     overhead_variance numeric,
+--     total_variance numeric
+-- )
+-- LANGUAGE sql
+-- STABLE
+-- AS $$
+--     SELECT
+--         ocs.order_number,
+--         ocs.product_name,
+--         ocs.quantity_ordered,
+--         ocs.quantity_completed,
+--         ocs.status,
+--         ocs.actual_material,
+--         COALESCE(NULLIF(ocs.actual_labor, 0), ocs.applied_labor, 0) AS labor_cost,
+--         ocs.applied_overhead,
+--         ocs.actual_overhead,
+--         (
+--             ocs.actual_material
+--             + COALESCE(NULLIF(ocs.actual_labor, 0), ocs.applied_labor, 0)
+--             + ocs.applied_overhead
+--         )::numeric(18, 2) AS actual_total_cost,
+--         ocs.standard_unit_cost,
+--         ocs.actual_unit_cost,
+--         ocs.material_usage_variance,
+--         ocs.labor_efficiency_variance,
+--         ocs.overhead_variance,
+--         ocs.total_variance
+--     FROM manufacturing.order_cost_summary ocs
+--     JOIN manufacturing.production_orders po ON po.order_number = ocs.order_number
+--     WHERE (
+--         p_order_number IS NOT NULL AND ocs.order_number = p_order_number
+--     ) OR (
+--         p_order_number IS NULL
+--         AND (
+--             EXISTS (
+--                 SELECT 1 FROM manufacturing.material_issues mi
+--                 WHERE mi.production_order_uuid = po.uuid
+--                   AND mi.issued_at::date BETWEEN p_start_date AND p_end_date
+--             )
+--             OR EXISTS (
+--                 SELECT 1 FROM manufacturing.cost_applications ca
+--                 WHERE ca.production_order_uuid = po.uuid
+--                   AND ca.applied_at::date BETWEEN p_start_date AND p_end_date
+--             )
+--             OR EXISTS (
+--                 SELECT 1 FROM manufacturing.completions c
+--                 WHERE c.production_order_uuid = po.uuid
+--                   AND c.completed_at::date BETWEEN p_start_date AND p_end_date
+--             )
+--             OR COALESCE(po.actual_completion_date, po.start_date)
+--                 BETWEEN p_start_date AND p_end_date
+--         )
+--     )
+--     ORDER BY ocs.order_number;
+-- $$;
+
+-- CREATE OR REPLACE FUNCTION reporting.get_manufacturing_variances(
+--     p_start_date date,
+--     p_end_date date
+-- )
+-- RETURNS TABLE (
+--     order_number text,
+--     product_name text,
+--     status text,
+--     material_variance numeric,
+--     labor_variance numeric,
+--     overhead_variance numeric,
+--     total_variance numeric,
+--     variance_sign text
+-- )
+-- LANGUAGE sql
+-- STABLE
+-- AS $$
+--     SELECT
+--         ocs.order_number,
+--         ocs.product_name,
+--         ocs.status,
+--         ocs.material_usage_variance,
+--         ocs.labor_efficiency_variance,
+--         ocs.overhead_variance,
+--         ocs.total_variance,
+--         CASE
+--             WHEN ocs.total_variance > 0 THEN 'Unfavourable'
+--             WHEN ocs.total_variance < 0 THEN 'Favourable'
+--             ELSE 'None'
+--         END AS variance_sign
+--     FROM manufacturing.order_cost_summary ocs
+--     JOIN manufacturing.production_orders po ON po.order_number = ocs.order_number
+--     WHERE EXISTS (
+--             SELECT 1 FROM manufacturing.material_issues mi
+--             WHERE mi.production_order_uuid = po.uuid
+--               AND mi.issued_at::date BETWEEN p_start_date AND p_end_date
+--         )
+--         OR EXISTS (
+--             SELECT 1 FROM manufacturing.cost_applications ca
+--             WHERE ca.production_order_uuid = po.uuid
+--               AND ca.applied_at::date BETWEEN p_start_date AND p_end_date
+--         )
+--         OR EXISTS (
+--             SELECT 1 FROM manufacturing.completions c
+--             WHERE c.production_order_uuid = po.uuid
+--               AND c.completed_at::date BETWEEN p_start_date AND p_end_date
+--         )
+--         OR COALESCE(po.actual_completion_date, po.start_date)
+--             BETWEEN p_start_date AND p_end_date
+--     ORDER BY ABS(ocs.total_variance) DESC, ocs.order_number;
+-- $$;
 
 CREATE OR REPLACE FUNCTION reporting.get_manufacturing_variances(
     p_start_date date,
@@ -969,13 +1097,13 @@ AS $$
         ocs.order_number,
         ocs.product_name,
         ocs.status,
-        ocs.material_usage_variance,
-        ocs.labor_efficiency_variance,
-        ocs.overhead_variance,
-        ocs.total_variance,
+        COALESCE(ocs.material_usage_variance, 0),
+        COALESCE(ocs.labor_efficiency_variance, 0),
+        COALESCE(ocs.overhead_variance, 0),
+        COALESCE(ocs.total_variance, 0),
         CASE
-            WHEN ocs.total_variance > 0 THEN 'Unfavourable'
-            WHEN ocs.total_variance < 0 THEN 'Favourable'
+            WHEN COALESCE(ocs.total_variance, 0) > 0 THEN 'Unfavourable'
+            WHEN COALESCE(ocs.total_variance, 0) < 0 THEN 'Favourable'
             ELSE 'None'
         END AS variance_sign
     FROM manufacturing.order_cost_summary ocs
@@ -997,7 +1125,7 @@ AS $$
         )
         OR COALESCE(po.actual_completion_date, po.start_date)
             BETWEEN p_start_date AND p_end_date
-    ORDER BY ABS(ocs.total_variance) DESC, ocs.order_number;
+    ORDER BY ABS(COALESCE(ocs.total_variance, 0)) DESC, ocs.order_number;
 $$;
 
 CREATE OR REPLACE FUNCTION reporting.get_wip_reconciliation(

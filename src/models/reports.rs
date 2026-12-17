@@ -245,10 +245,10 @@ pub struct ProductionOrderCostRow {
     pub actual_total_cost: BigDecimal,
     pub standard_unit_cost: Option<BigDecimal>,
     pub actual_unit_cost: Option<BigDecimal>,
-    pub material_variance: BigDecimal,
-    pub labor_variance: BigDecimal,
-    pub overhead_variance: BigDecimal,
-    pub total_variance: BigDecimal,
+    pub material_variance: Option<BigDecimal>,
+    pub labor_variance: Option<BigDecimal>,
+    pub overhead_variance: Option<BigDecimal>,
+    pub total_variance: Option<BigDecimal>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -256,10 +256,10 @@ pub struct ManufacturingVarianceRow {
     pub order_number: String,
     pub product_name: String,
     pub status: String,
-    pub material_variance: BigDecimal,
-    pub labor_variance: BigDecimal,
-    pub overhead_variance: BigDecimal,
-    pub total_variance: BigDecimal,
+    pub material_variance: Option<BigDecimal>,
+    pub labor_variance: Option<BigDecimal>,
+    pub overhead_variance: Option<BigDecimal>,
+    pub total_variance: Option<BigDecimal>,
     pub variance_sign: String,
 }
 
