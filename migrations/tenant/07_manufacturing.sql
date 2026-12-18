@@ -945,6 +945,164 @@ $$;
 -- ====================================================================================
 -- Complete Production Order (Standard Costing)
 -- ====================================================================================
+-- CREATE OR REPLACE FUNCTION manufacturing.complete_production_order(
+--     p_order_uuid            uuid,
+--     p_completed_quantity    numeric(18,4),
+--     p_user                  uuid,
+--     p_control_account       text,
+--     p_wip_account           text,
+--     p_fg_account            text,
+--     p_mfg_mat_var_account   text,
+--     p_mfg_lab_var_account   text,
+--     p_mfg_moh_var_account   text,
+--     p_completion_date       date  DEFAULT CURRENT_DATE,
+--     p_fg_warehouse_serial   bigint DEFAULT NULL
+-- ) RETURNS uuid
+-- LANGUAGE plpgsql
+-- AS $$
+-- DECLARE
+--     v_order                 manufacturing.production_orders%ROWTYPE;
+--     v_product               inventory.items%ROWTYPE;
+--     v_std_unit_cost         numeric(18,4);
+--     v_std_total             numeric(18,4);
+--     v_wip_uuid              uuid;
+--     v_woh_uuid              uuid;
+--     v_fg_uuid               uuid;
+--     v_txn_serial            bigint;
+--     v_new_completed         numeric(18,4);
+--     v_movement_uuid         uuid;
+-- BEGIN
+--     -- 1. Fetch order
+--     SELECT * INTO v_order FROM manufacturing.production_orders WHERE uuid = p_order_uuid;
+--     IF v_order.status != 'In Progress' THEN
+--         RAISE EXCEPTION 'Order must be In Progress to complete';
+--     END IF;
+-- 
+--     IF p_completed_quantity IS NULL OR p_completed_quantity <= 0 THEN
+--         RAISE EXCEPTION 'Completed quantity must be positive';
+--     END IF;
+--     IF p_completed_quantity > (v_order.quantity_ordered - v_order.quantity_completed) THEN
+--         RAISE EXCEPTION 'Completed quantity % exceeds remaining order quantity %',
+--             p_completed_quantity,
+--             v_order.quantity_ordered - v_order.quantity_completed;
+--     END IF;
+-- 
+--     SELECT * INTO v_product FROM inventory.items WHERE uuid = v_order.product_item_uuid;
+-- 
+--     -- FG destination: explicit param → order pin → product default
+--     -- (declared via nested block by using a simple subselect in movements)
+-- 
+--     -- 2. Standard unit cost => must come from your calculate_standard_cost or enhanced version
+--     v_std_unit_cost := COALESCE(
+--         v_order.standard_unit_cost,
+--         manufacturing.calculate_standard_cost(v_product.uuid, COALESCE(v_order.start_date, CURRENT_DATE))
+--     );
+--     v_std_total := ROUND(p_completed_quantity * v_std_unit_cost, 2);
+-- 
+--     -- 3. Get uuid for wip, fg and control accounts
+--     v_wip_uuid := accounting.resolve_account_ref(p_wip_account);
+--     v_fg_uuid := accounting.resolve_account_ref(p_fg_account);
+--     v_woh_uuid := accounting.resolve_account_ref(p_control_account);
+-- 
+--     -- Applied overhead is already in WIP when apply_overhead_to_order runs
+--     -- (Dr WIP / Cr MOH control). Do NOT transfer again at completion.
+-- 
+--     -- 5. Update order status to completed
+--     v_new_completed := v_order.quantity_completed + p_completed_quantity;
+-- 
+--     UPDATE manufacturing.production_orders
+--     SET quantity_completed = v_new_completed,
+--         actual_completion_date = p_completion_date,
+--         status = CASE
+--             WHEN v_new_completed >= quantity_ordered THEN 'Completed'
+--             ELSE 'In Progress'
+--         END,
+--         updated_at = now()
+--     WHERE uuid = p_order_uuid;
+-- 
+--     -- 6. Journal: Dr FG @ standard, Cr WIP @ standard
+--     v_txn_serial := accounting.post_transaction(
+--         v_order.order_number || '-COMPLETION',
+--         'Production Completion - Standard Cost',
+--         p_user, 'manufacturing', p_completion_date,
+--         jsonb_build_array(
+--             jsonb_build_object(
+--                 'account_ref', v_fg_uuid, 'debit', v_std_total, 'credit', 0, 'memo', 'FG at standard cost'
+--             ),
+--             jsonb_build_object(
+--                 'account_ref', v_wip_uuid, 'debit', 0, 'credit', v_std_total, 'memo', 'Relieve WIP at standard'
+--             )
+--         )
+--     );
+-- 
+--     -- 7. Record inventory movement IN to FG, update product lots
+--     INSERT INTO inventory.movements (
+--         item_uuid, warehouse_uuid, movement_type, reference_type, reference_id,
+--         quantity, unit_cost, direction, gl_transaction_uuid, movement_date
+--     ) VALUES (
+--         v_product.uuid,
+--         (SELECT uuid FROM inventory.warehouses WHERE serial_id = COALESCE(
+--             p_fg_warehouse_serial, v_order.fg_warehouse_serial, v_product.warehouse_serial
+--         )),
+--         'PROD_COMPLETION',
+--         'production',
+--         v_order.serial_id,
+--         p_completed_quantity,
+--         v_std_unit_cost,
+--         'IN',
+--         (SELECT uuid FROM accounting.transactions WHERE serial_id = v_txn_serial),
+--         p_completion_date
+--     );
+-- 
+--     -- 8. Record completion row – unit_cost MUST be standard
+--     INSERT INTO manufacturing.completions (
+--         production_order_uuid, quantity_completed, unit_cost, completed_at
+--     ) VALUES (
+--         p_order_uuid, p_completed_quantity, v_std_unit_cost, p_completion_date
+--     );
+-- 
+--     -- 9. If FIFO/LIFO -> create new lot for FG
+--     IF v_product.valuation_method IN ('FIFO','LIFO') THEN
+--         INSERT INTO inventory.lots (
+--             item_uuid, warehouse_uuid, reference_type, reference_id,
+--             received_date, original_quantity, original_cost_per_unit, remaining_quantity
+--         ) VALUES (
+--             v_product.uuid,
+--             (SELECT uuid FROM inventory.warehouses WHERE serial_id = COALESCE(
+--             p_fg_warehouse_serial, v_order.fg_warehouse_serial, v_product.warehouse_serial
+--         )),
+--             'PROD_COMPLETION', v_order.serial_id,
+--             p_completion_date, p_completed_quantity, v_std_unit_cost, p_completed_quantity
+--         );
+--     ELSIF v_product.valuation_method = 'WAVG' THEN
+--         INSERT INTO inventory.wavg_warehouse (item_uuid, warehouse_uuid, total_quantity, total_cost)
+--         VALUES (
+--             v_product.uuid,
+--             (SELECT uuid FROM inventory.warehouses WHERE serial_id = COALESCE(
+--             p_fg_warehouse_serial, v_order.fg_warehouse_serial, v_product.warehouse_serial
+--         )),
+--             p_completed_quantity,
+--             v_std_total
+--         )
+--         ON CONFLICT (item_uuid, warehouse_uuid) DO UPDATE SET
+--             total_quantity = inventory.wavg_warehouse.total_quantity + p_completed_quantity,
+--             total_cost     = inventory.wavg_warehouse.total_cost     + (p_completed_quantity * v_std_unit_cost),
+--             last_updated_at = now();
+--     END IF;
+-- 
+--     -- 10. Run variances ONLY when fully complete
+--     IF v_new_completed >= v_order.quantity_ordered THEN
+--         PERFORM manufacturing.calculate_and_post_variances(
+--             p_order_uuid, p_user, v_wip_uuid, p_mfg_mat_var_account,
+--             p_mfg_lab_var_account, p_mfg_moh_var_account, p_completion_date
+--         );
+--     END IF;
+-- 
+--     RETURN (SELECT uuid FROM accounting.transactions WHERE serial_id = v_txn_serial);
+-- END;
+-- $$;
+
+
 CREATE OR REPLACE FUNCTION manufacturing.complete_production_order(
     p_order_uuid            uuid,
     p_completed_quantity    numeric(18,4),
@@ -956,7 +1114,8 @@ CREATE OR REPLACE FUNCTION manufacturing.complete_production_order(
     p_mfg_lab_var_account   text,
     p_mfg_moh_var_account   text,
     p_completion_date       date  DEFAULT CURRENT_DATE,
-    p_fg_warehouse_serial   bigint DEFAULT NULL
+    p_fg_warehouse_serial   bigint DEFAULT NULL,
+    p_costing_method        text DEFAULT 'standard'
 ) RETURNS uuid
 LANGUAGE plpgsql
 AS $$
@@ -964,16 +1123,25 @@ DECLARE
     v_order                 manufacturing.production_orders%ROWTYPE;
     v_product               inventory.items%ROWTYPE;
     v_std_unit_cost         numeric(18,4);
-    v_std_total             numeric(18,4);
+    v_std_total             numeric(18,2);
+    v_unit_cost             numeric(18,4);
+    v_xfer_total            numeric(18,2);
+    v_order_cost            numeric(18,2);
+    v_prior_cost            numeric(18,2);
+    v_remaining_cost        numeric(18,2);
+    v_remaining_qty         numeric(18,4);
     v_wip_uuid              uuid;
     v_woh_uuid              uuid;
     v_fg_uuid               uuid;
     v_txn_serial            bigint;
     v_new_completed         numeric(18,4);
-    v_movement_uuid         uuid;
+    v_method                text;
+    v_memo                  text;
 BEGIN
-    -- 1. Fetch order
     SELECT * INTO v_order FROM manufacturing.production_orders WHERE uuid = p_order_uuid;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Production order % not found', p_order_uuid;
+    END IF;
     IF v_order.status != 'In Progress' THEN
         RAISE EXCEPTION 'Order must be In Progress to complete';
     END IF;
@@ -989,25 +1157,96 @@ BEGIN
 
     SELECT * INTO v_product FROM inventory.items WHERE uuid = v_order.product_item_uuid;
 
-    -- FG destination: explicit param → order pin → product default
-    -- (declared via nested block by using a simple subselect in movements)
+    v_method := lower(COALESCE(NULLIF(trim(p_costing_method), ''), 'standard'));
+    IF v_method NOT IN ('actual', 'normal', 'standard') THEN
+        RAISE EXCEPTION 'Invalid costing method %', p_costing_method;
+    END IF;
 
-    -- 2. Standard unit cost => must come from your calculate_standard_cost or enhanced version
+    -- Standard / normal: put routing labour + predetermined OH on WIP before
+    -- crediting full standard unit cost at completion (prevents credit WIP when
+    -- callers only issued materials — typical SA path).
+    IF v_method IN ('standard', 'normal') THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM manufacturing.cost_applications
+            WHERE production_order_uuid = p_order_uuid
+              AND type IN ('DirectLabor', 'ActualLabor')
+        ) THEN
+            BEGIN
+                PERFORM manufacturing.apply_direct_labor_from_routing(
+                    p_order_uuid,
+                    p_wip_account,
+                    'WagesPayable',
+                    p_user,
+                    'auto-on-complete'
+                );
+            EXCEPTION WHEN OTHERS THEN
+                RAISE NOTICE 'complete_production_order: skip auto labour for %: %',
+                    p_order_uuid, SQLERRM;
+            END;
+        END IF;
+
+        IF NOT EXISTS (
+            SELECT 1 FROM manufacturing.cost_applications
+            WHERE production_order_uuid = p_order_uuid
+              AND type = 'AppliedOverhead'
+        ) THEN
+            -- Try each active OH allocation base until one applies
+            PERFORM manufacturing.auto_apply_overhead_for_order(
+                p_order_uuid,
+                p_wip_account,
+                p_control_account,
+                p_user
+            );
+        END IF;
+    END IF;
+
     v_std_unit_cost := COALESCE(
         v_order.standard_unit_cost,
         manufacturing.calculate_standard_cost(v_product.uuid, COALESCE(v_order.start_date, CURRENT_DATE))
     );
     v_std_total := ROUND(p_completed_quantity * v_std_unit_cost, 2);
 
-    -- 3. Get uuid for wip, fg and control accounts
     v_wip_uuid := accounting.resolve_account_ref(p_wip_account);
     v_fg_uuid := accounting.resolve_account_ref(p_fg_account);
     v_woh_uuid := accounting.resolve_account_ref(p_control_account);
 
-    -- Applied overhead is already in WIP when apply_overhead_to_order runs
-    -- (Dr WIP / Cr MOH control). Do NOT transfer again at completion.
+    IF v_method = 'standard' THEN
+        v_unit_cost := v_std_unit_cost;
+        v_xfer_total := v_std_total;
+        v_memo := 'Production Completion - Standard Cost';
+    ELSE
+        -- Accumulated product cost charged to this order (method-specific types)
+        IF v_method = 'actual' THEN
+            SELECT COALESCE(SUM(amount), 0) INTO v_order_cost
+            FROM manufacturing.cost_applications
+            WHERE production_order_uuid = p_order_uuid
+              AND type IN ('DirectMaterial', 'ActualLabor', 'ActualOverhead', 'IndirectLabor');
+        ELSE
+            -- normal: actual materials & labour + predetermined OH
+            SELECT COALESCE(SUM(amount), 0) INTO v_order_cost
+            FROM manufacturing.cost_applications
+            WHERE production_order_uuid = p_order_uuid
+              AND type IN (
+                  'DirectMaterial', 'ActualLabor', 'DirectLabor',
+                  'AppliedOverhead', 'IndirectLabor'
+              );
+        END IF;
 
-    -- 5. Update order status to completed
+        SELECT COALESCE(SUM(quantity_completed * unit_cost), 0) INTO v_prior_cost
+        FROM manufacturing.completions
+        WHERE production_order_uuid = p_order_uuid;
+
+        v_remaining_cost := GREATEST(v_order_cost - v_prior_cost, 0);
+        v_remaining_qty := v_order.quantity_ordered - v_order.quantity_completed;
+        IF v_remaining_qty <= 0 THEN
+            RAISE EXCEPTION 'No remaining quantity to complete';
+        END IF;
+
+        v_unit_cost := ROUND(v_remaining_cost / v_remaining_qty, 4);
+        v_xfer_total := ROUND(p_completed_quantity * v_unit_cost, 2);
+        v_memo := format('Production Completion - %s Cost', initcap(v_method));
+    END IF;
+
     v_new_completed := v_order.quantity_completed + p_completed_quantity;
 
     UPDATE manufacturing.production_orders
@@ -1020,22 +1259,23 @@ BEGIN
         updated_at = now()
     WHERE uuid = p_order_uuid;
 
-    -- 6. Journal: Dr FG @ standard, Cr WIP @ standard
+    -- Dr FG / Cr WIP at method unit cost
     v_txn_serial := accounting.post_transaction(
         v_order.order_number || '-COMPLETION',
-        'Production Completion - Standard Cost',
+        v_memo,
         p_user, 'manufacturing', p_completion_date,
         jsonb_build_array(
             jsonb_build_object(
-                'account_ref', v_fg_uuid, 'debit', v_std_total, 'credit', 0, 'memo', 'FG at standard cost'
+                'account_ref', v_fg_uuid, 'debit', v_xfer_total, 'credit', 0,
+                'memo', format('FG at %s cost', v_method)
             ),
             jsonb_build_object(
-                'account_ref', v_wip_uuid, 'debit', 0, 'credit', v_std_total, 'memo', 'Relieve WIP at standard'
+                'account_ref', v_wip_uuid, 'debit', 0, 'credit', v_xfer_total,
+                'memo', format('Relieve WIP at %s cost', v_method)
             )
         )
     );
 
-    -- 7. Record inventory movement IN to FG, update product lots
     INSERT INTO inventory.movements (
         item_uuid, warehouse_uuid, movement_type, reference_type, reference_id,
         quantity, unit_cost, direction, gl_transaction_uuid, movement_date
@@ -1048,20 +1288,18 @@ BEGIN
         'production',
         v_order.serial_id,
         p_completed_quantity,
-        v_std_unit_cost,
+        v_unit_cost,
         'IN',
         (SELECT uuid FROM accounting.transactions WHERE serial_id = v_txn_serial),
         p_completion_date
     );
 
-    -- 8. Record completion row – unit_cost MUST be standard
     INSERT INTO manufacturing.completions (
         production_order_uuid, quantity_completed, unit_cost, completed_at
     ) VALUES (
-        p_order_uuid, p_completed_quantity, v_std_unit_cost, p_completion_date
+        p_order_uuid, p_completed_quantity, v_unit_cost, p_completion_date
     );
 
-    -- 9. If FIFO/LIFO -> create new lot for FG
     IF v_product.valuation_method IN ('FIFO','LIFO') THEN
         INSERT INTO inventory.lots (
             item_uuid, warehouse_uuid, reference_type, reference_id,
@@ -1069,32 +1307,37 @@ BEGIN
         ) VALUES (
             v_product.uuid,
             (SELECT uuid FROM inventory.warehouses WHERE serial_id = COALESCE(
-            p_fg_warehouse_serial, v_order.fg_warehouse_serial, v_product.warehouse_serial
-        )),
+                p_fg_warehouse_serial, v_order.fg_warehouse_serial, v_product.warehouse_serial
+            )),
             'PROD_COMPLETION', v_order.serial_id,
-            p_completion_date, p_completed_quantity, v_std_unit_cost, p_completed_quantity
+            p_completion_date, p_completed_quantity, v_unit_cost, p_completed_quantity
         );
     ELSIF v_product.valuation_method = 'WAVG' THEN
         INSERT INTO inventory.wavg_warehouse (item_uuid, warehouse_uuid, total_quantity, total_cost)
         VALUES (
             v_product.uuid,
             (SELECT uuid FROM inventory.warehouses WHERE serial_id = COALESCE(
-            p_fg_warehouse_serial, v_order.fg_warehouse_serial, v_product.warehouse_serial
-        )),
+                p_fg_warehouse_serial, v_order.fg_warehouse_serial, v_product.warehouse_serial
+            )),
             p_completed_quantity,
-            v_std_total
+            v_xfer_total
         )
         ON CONFLICT (item_uuid, warehouse_uuid) DO UPDATE SET
             total_quantity = inventory.wavg_warehouse.total_quantity + p_completed_quantity,
-            total_cost     = inventory.wavg_warehouse.total_cost     + (p_completed_quantity * v_std_unit_cost),
+            total_cost     = inventory.wavg_warehouse.total_cost     + EXCLUDED.total_cost,
             last_updated_at = now();
     END IF;
 
-    -- 10. Run variances ONLY when fully complete
-    IF v_new_completed >= v_order.quantity_ordered THEN
+    -- Standard-cost variances: safe signature (skips labour var without ActualLabor)
+    IF v_method = 'standard' AND v_new_completed >= v_order.quantity_ordered THEN
         PERFORM manufacturing.calculate_and_post_variances(
-            p_order_uuid, p_user, v_wip_uuid, p_mfg_mat_var_account,
-            p_mfg_lab_var_account, p_mfg_moh_var_account, p_completion_date
+            p_order_uuid,
+            p_user,
+            p_completion_date,
+            p_wip_account,
+            p_mfg_mat_var_account,
+            p_mfg_lab_var_account,
+            p_mfg_moh_var_account
         );
     END IF;
 
@@ -5151,6 +5394,135 @@ BEGIN
 END;
 $fn$;
 
+-- CREATE OR REPLACE FUNCTION manufacturing.apply_overhead_to_order(
+--     p_production_order      text,
+--     p_activity_amount       numeric,
+--     p_wip_account           text,
+--     p_overhead_control_code text,
+--     p_allocation_rate       text,
+--     p_user                  uuid
+-- ) RETURNS manufacturing.cost_applications
+-- LANGUAGE plpgsql
+-- AS $fn$
+-- DECLARE
+--     v_rate numeric(18,6);
+--     v_activity numeric(18,6);
+--     v_applied_amount numeric(18,2);
+--     v_wip_account_uuid uuid;
+--     v_overhead_control_uuid uuid;
+--     v_txn_serial_id bigint;
+--     v_order manufacturing.production_orders%ROWTYPE;
+--     v_application manufacturing.cost_applications%ROWTYPE;
+--     v_routing_uuid uuid;
+-- BEGIN
+--     SELECT * INTO STRICT v_order FROM manufacturing.production_orders
+--     WHERE order_number = p_production_order FOR UPDATE;
+-- 
+--     v_activity := p_activity_amount;
+--     IF v_activity IS NULL THEN
+--         v_routing_uuid := v_order.routing_uuid;
+--         IF v_routing_uuid IS NULL THEN
+--             SELECT r.uuid INTO v_routing_uuid FROM manufacturing.routings r
+--             WHERE r.product_item_uuid = v_order.product_item_uuid AND r.status = 'active'
+--             ORDER BY r.is_default DESC, r.created_at DESC LIMIT 1;
+--         END IF;
+--         IF v_routing_uuid IS NULL THEN
+--             RAISE EXCEPTION 'No routing to derive overhead activity for order %', p_production_order;
+--         END IF;
+--         SELECT COALESCE(SUM(h.hours), 0) INTO v_activity
+--         FROM manufacturing.routing_standard_hours(v_routing_uuid, v_order.quantity_ordered) h
+--         WHERE h.allocation_base = p_allocation_rate;
+--         IF v_activity IS NULL OR v_activity <= 0 THEN
+--             RAISE EXCEPTION 'No routing hours for allocation base % on order %',
+--                 p_allocation_rate, p_production_order;
+--         END IF;
+--     END IF;
+-- 
+--     SELECT rate INTO v_rate FROM manufacturing.overhead_rates
+--     WHERE is_active AND allocation_base = p_allocation_rate
+--       AND COALESCE(v_order.start_date, CURRENT_DATE) BETWEEN period_start AND period_end
+--     ORDER BY period_start DESC, created_at DESC LIMIT 1;
+-- 
+--     IF v_rate IS NULL THEN
+--         RAISE EXCEPTION 'No active predetermined overhead rate for base % covering date %',
+--             p_allocation_rate, COALESCE(v_order.start_date, CURRENT_DATE);
+--     END IF;
+-- 
+--     v_applied_amount := ROUND(v_activity * v_rate, 2);
+--     v_wip_account_uuid := accounting.resolve_account_ref(p_wip_account);
+--     v_overhead_control_uuid := accounting.resolve_account_ref(p_overhead_control_code);
+-- 
+--     v_txn_serial_id := accounting.post_transaction(
+--         'OVERHEAD-APPLY-' || v_order.order_number,
+--         'Applied Manufacturing Overhead',
+--         p_user, 'manufacturing', CURRENT_DATE,
+--         jsonb_build_array(
+--             jsonb_build_object('account_ref', v_wip_account_uuid, 'debit', v_applied_amount, 'credit', 0,
+--                 'memo', format('OH %s activity %s x rate %s', p_production_order, v_activity, v_rate)),
+--             jsonb_build_object('account_ref', v_overhead_control_uuid, 'debit', 0, 'credit', v_applied_amount,
+--                 'memo', format('OH %s activity %s x rate %s', p_production_order, v_activity, v_rate))
+--         )
+--     );
+-- 
+--     INSERT INTO manufacturing.cost_applications (
+--         production_order_uuid, type, amount, reference, source_account, destination_account, applied_at
+--     ) VALUES (
+--         v_order.uuid, 'AppliedOverhead', v_applied_amount,
+--         format('Applied at rate %s x activity %s', v_rate, v_activity),
+--         v_overhead_control_uuid, v_wip_account_uuid, now()
+--     ) RETURNING * INTO v_application;
+-- 
+--     UPDATE manufacturing.production_orders SET updated_at = now() WHERE uuid = v_order.uuid;
+--     RETURN v_application;
+-- END;
+-- $fn$;
+
+CREATE OR REPLACE FUNCTION manufacturing.auto_apply_overhead_for_order(
+    p_order_uuid uuid,
+    p_wip_account text,
+    p_control_account text,
+    p_user uuid
+) RETURNS void
+LANGUAGE plpgsql
+AS $fn$
+DECLARE
+    v_order manufacturing.production_orders%ROWTYPE;
+    v_base text;
+BEGIN
+    SELECT * INTO STRICT v_order FROM manufacturing.production_orders WHERE uuid = p_order_uuid;
+
+    IF EXISTS (
+        SELECT 1 FROM manufacturing.cost_applications
+        WHERE production_order_uuid = p_order_uuid AND type = 'AppliedOverhead'
+    ) THEN
+        RETURN;
+    END IF;
+
+    FOR v_base IN
+        SELECT DISTINCT allocation_base
+        FROM manufacturing.overhead_rates
+        WHERE is_active
+        ORDER BY allocation_base
+    LOOP
+        BEGIN
+            PERFORM manufacturing.apply_overhead_to_order(
+                v_order.order_number,
+                NULL,
+                p_wip_account,
+                p_control_account,
+                v_base,
+                p_user
+            );
+            RETURN;
+        EXCEPTION WHEN OTHERS THEN
+            RAISE NOTICE 'auto_apply_overhead_for_order: base % on %: %',
+                v_base, v_order.order_number, SQLERRM;
+        END;
+    END LOOP;
+END;
+$fn$;
+
+
 CREATE OR REPLACE FUNCTION manufacturing.apply_overhead_to_order(
     p_production_order      text,
     p_activity_amount       numeric,
@@ -5174,6 +5546,16 @@ DECLARE
 BEGIN
     SELECT * INTO STRICT v_order FROM manufacturing.production_orders
     WHERE order_number = p_production_order FOR UPDATE;
+
+    IF EXISTS (
+        SELECT 1 FROM manufacturing.cost_applications ca
+        WHERE ca.production_order_uuid = v_order.uuid AND ca.type = 'AppliedOverhead'
+    ) THEN
+        SELECT * INTO v_application FROM manufacturing.cost_applications ca
+        WHERE ca.production_order_uuid = v_order.uuid AND ca.type = 'AppliedOverhead'
+        ORDER BY ca.applied_at DESC LIMIT 1;
+        RETURN v_application;
+    END IF;
 
     v_activity := p_activity_amount;
     IF v_activity IS NULL THEN
@@ -5233,6 +5615,3 @@ BEGIN
     RETURN v_application;
 END;
 $fn$;
-
-DROP FUNCTION IF EXISTS manufacturing.calculate_and_post_variances(uuid, uuid, uuid, text, text, text, date);
-

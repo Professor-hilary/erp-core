@@ -1034,9 +1034,9 @@ impl ManufacturingRepo {
             ",
         )
         .bind(dto.production_order_uuid)
-        .bind(user_uuid)
         .bind(dto.wip_account_code.as_deref().unwrap_or(""))
         .bind(dto.labor_account_code.as_deref().unwrap_or(""))
+        .bind(user_uuid)
         .bind(dto.reference)
         .fetch_one(&self.pool)
         .await?;
