@@ -287,7 +287,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         .client
         .post(
             "/api/fixedassets/depreciation/run",
-            json!({ "period_end": "2026-01-31" }),
+            json!({ "period_date": "2026-01-31" }),
         )
         .await
         .map_err(|e| e.to_string())?;
