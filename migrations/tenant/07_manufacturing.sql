@@ -4998,6 +4998,44 @@ BEGIN
         RAISE EXCEPTION 'Invalid costing method %', p_costing_method;
     END IF;
 
+    -- Standard / normal: ensure routing labour + predetermined OH sit on WIP
+    -- before we credit WIP at full standard unit cost. Without this, SA/FG
+    -- completions that only issued materials leave WIP over-credited.
+    -- (Must live on THIS final CREATE OR REPLACE — earlier copies are overwritten.)
+    IF v_method IN ('standard', 'normal') THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM manufacturing.cost_applications
+            WHERE production_order_uuid = p_order_uuid
+              AND type IN ('DirectLabor', 'ActualLabor')
+        ) THEN
+            BEGIN
+                PERFORM manufacturing.apply_direct_labor_from_routing(
+                    p_order_uuid,
+                    p_wip_account,
+                    'WagesPayable',
+                    p_user,
+                    'auto-on-complete'
+                );
+            EXCEPTION WHEN OTHERS THEN
+                RAISE NOTICE 'complete_production_order: skip auto labour for %: %',
+                    p_order_uuid, SQLERRM;
+            END;
+        END IF;
+
+        IF NOT EXISTS (
+            SELECT 1 FROM manufacturing.cost_applications
+            WHERE production_order_uuid = p_order_uuid
+              AND type = 'AppliedOverhead'
+        ) THEN
+            PERFORM manufacturing.auto_apply_overhead_for_order(
+                p_order_uuid,
+                p_wip_account,
+                p_control_account,
+                p_user
+            );
+        END IF;
+    END IF;
+
     v_std_unit_cost := COALESCE(
         v_order.standard_unit_cost,
         manufacturing.calculate_standard_cost(v_product.uuid, COALESCE(v_order.start_date, CURRENT_DATE))

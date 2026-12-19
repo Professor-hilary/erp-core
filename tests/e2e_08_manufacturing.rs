@@ -221,6 +221,42 @@ async fn manufacture_into_warehouse(
         "start {label}: {s} {body}"
     );
 
+    // Routing labour + predetermined OH before complete (materials-only SA path
+    // was over-crediting WIP under standard unit cost). Soft-ok if no routing/rate.
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/manufacturing/apply/direct/labor",
+            json!({
+                "production_order_uuid": po,
+                "reference": format!("auto-DL-{label}")
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    if ok(s) {
+        println!("· {label} routing labour apply ok");
+    } else {
+        println!("· {label} skip routing labour: {s} {body}");
+    }
+
+    let (s, body) = ctx
+        .client
+        .post(
+            "/api/manufacturing/apply/overhead/applied",
+            json!({
+                "production_order": order_no,
+                "allocation_base": "DirectLaborHours"
+            }),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    if ok(s) {
+        println!("· {label} applied OH ok");
+    } else {
+        println!("· {label} skip applied OH: {s} {body}");
+    }
+
     let (s, body) = ctx
         .client
         .post(
