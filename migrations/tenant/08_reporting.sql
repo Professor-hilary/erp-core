@@ -1099,11 +1099,24 @@ AS $$
         ocs.status,
         COALESCE(ocs.material_usage_variance, 0),
         COALESCE(ocs.labor_efficiency_variance, 0),
+        -- NULL overhead_variance (no actual OH) displays as 0, not a favourable fiction
         COALESCE(ocs.overhead_variance, 0),
-        COALESCE(ocs.total_variance, 0),
+        (
+            COALESCE(ocs.material_usage_variance, 0)
+            + COALESCE(ocs.labor_efficiency_variance, 0)
+            + COALESCE(ocs.overhead_variance, 0)
+        ),
         CASE
-            WHEN COALESCE(ocs.total_variance, 0) > 0 THEN 'Unfavourable'
-            WHEN COALESCE(ocs.total_variance, 0) < 0 THEN 'Favourable'
+            WHEN (
+                COALESCE(ocs.material_usage_variance, 0)
+                + COALESCE(ocs.labor_efficiency_variance, 0)
+                + COALESCE(ocs.overhead_variance, 0)
+            ) > 0 THEN 'Unfavourable'
+            WHEN (
+                COALESCE(ocs.material_usage_variance, 0)
+                + COALESCE(ocs.labor_efficiency_variance, 0)
+                + COALESCE(ocs.overhead_variance, 0)
+            ) < 0 THEN 'Favourable'
             ELSE 'None'
         END AS variance_sign
     FROM manufacturing.order_cost_summary ocs
@@ -1125,8 +1138,13 @@ AS $$
         )
         OR COALESCE(po.actual_completion_date, po.start_date)
             BETWEEN p_start_date AND p_end_date
-    ORDER BY ABS(COALESCE(ocs.total_variance, 0)) DESC, ocs.order_number;
+    ORDER BY ABS(
+        COALESCE(ocs.material_usage_variance, 0)
+        + COALESCE(ocs.labor_efficiency_variance, 0)
+        + COALESCE(ocs.overhead_variance, 0)
+    ) DESC, ocs.order_number;
 $$;
+
 
 CREATE OR REPLACE FUNCTION reporting.get_wip_reconciliation(
     p_start_date date,
@@ -1176,6 +1194,21 @@ AS $$
         WHERE ca.type = 'AppliedOverhead'
           AND ca.applied_at::date BETWEEN p_start_date AND p_end_date
     ),
+    -- Variance journals that hit WIP (MAT-VAR / LAB-VAR / OH-VAR references)
+    variance_wip AS (
+        SELECT COALESCE(SUM(te.debit - te.credit), 0)::numeric(18, 2) AS amount
+        FROM accounting.transaction_entries te
+        JOIN accounting.transactions tx ON tx.uuid = te.transaction_uuid
+        JOIN accounting.accounts a ON a.uuid = te.account_uuid
+        WHERE a.code = p_wip_account
+          AND tx.txn_date BETWEEN p_start_date AND p_end_date
+          AND (
+              tx.reference LIKE '%-MAT-VAR'
+              OR tx.reference LIKE '%-LAB-VAR'
+              OR tx.reference LIKE '%-OH-VAR'
+              OR tx.reference LIKE '%-MOH-VAR'
+          )
+    ),
     transfers_fg AS (
         SELECT COALESCE(SUM(c.quantity_completed * c.unit_cost), 0)::numeric(18, 2) AS amount
         FROM manufacturing.completions c
@@ -1206,30 +1239,33 @@ AS $$
             m.amount AS mat,
             l.amount AS lab,
             o.amount AS oh,
+            v.amount AS var_wip,
             t.amount AS xfer,
-            (b.amount + m.amount + l.amount + o.amount - t.amount)::numeric(18, 2) AS calculated_close,
+            (b.amount + m.amount + l.amount + o.amount + v.amount - t.amount)::numeric(18, 2) AS calculated_close,
             e.amount AS gl_close,
             g.debits AS gl_debits,
             g.credits AS gl_credits,
             g.net AS gl_net,
-            (e.amount - (b.amount + m.amount + l.amount + o.amount - t.amount))::numeric(18, 2) AS recon_diff
-        FROM beg_wip b, materials m, labor l, applied_oh o, transfers_fg t, end_wip e, gl_period g
+            (e.amount - (b.amount + m.amount + l.amount + o.amount + v.amount - t.amount))::numeric(18, 2) AS recon_diff
+        FROM beg_wip b, materials m, labor l, applied_oh o, variance_wip v, transfers_fg t, end_wip e, gl_period g
     )
     SELECT description, amount FROM (
         SELECT 1 AS seq, 'Opening WIP (GL)'::text AS description, opening AS amount FROM calc
         UNION ALL SELECT 2, 'Add: Material issues (subledger)', mat FROM calc
         UNION ALL SELECT 3, 'Add: Direct labour (actual else applied)', lab FROM calc
         UNION ALL SELECT 4, 'Add: Applied overhead', oh FROM calc
-        UNION ALL SELECT 5, 'Less: Transfers to finished goods', xfer FROM calc
-        UNION ALL SELECT 6, 'Calculated closing WIP', calculated_close FROM calc
-        UNION ALL SELECT 7, 'GL closing WIP', gl_close FROM calc
-        UNION ALL SELECT 8, 'GL WIP debits (period)', gl_debits FROM calc
-        UNION ALL SELECT 9, 'GL WIP credits (period)', gl_credits FROM calc
-        UNION ALL SELECT 10, 'GL WIP net movement (period)', gl_net FROM calc
-        UNION ALL SELECT 11, 'Reconciliation difference (GL close − calculated)', recon_diff FROM calc
+        UNION ALL SELECT 5, 'Add: Variance journals (net to WIP)', var_wip FROM calc
+        UNION ALL SELECT 6, 'Less: Transfers to finished goods', xfer FROM calc
+        UNION ALL SELECT 7, 'Calculated closing WIP', calculated_close FROM calc
+        UNION ALL SELECT 8, 'GL closing WIP', gl_close FROM calc
+        UNION ALL SELECT 9, 'GL WIP debits (period)', gl_debits FROM calc
+        UNION ALL SELECT 10, 'GL WIP credits (period)', gl_credits FROM calc
+        UNION ALL SELECT 11, 'GL WIP net movement (period)', gl_net FROM calc
+        UNION ALL SELECT 12, 'Reconciliation difference (GL close − calculated)', recon_diff FROM calc
     ) s
     ORDER BY seq;
 $$;
+
 
 -- Example of uses
 -- SELECT * FROM reporting.get_balance_sheet('2024-12-31');

@@ -1963,7 +1963,27 @@
       ]
     },
     {
-      "note": "SA-ENCLOSURE-{color} and SA-AUDIO-HAPTIC are kit-only (no routing)."
+      "item": "SA-AUDIO-HAPTIC",
+      "ops": [
+        {
+          "seq": 10,
+          "wc": "WC-FINAL-ASSY",
+          "min_per_unit": 0.3
+        }
+      ]
+    },
+    {
+      "item": "SA-ENCLOSURE-{color}",
+      "expand": [
+        "color"
+      ],
+      "ops": [
+        {
+          "seq": 10,
+          "wc": "WC-FINAL-ASSY",
+          "min_per_unit": 0.4
+        }
+      ]
     }
   ],
   "fixed_assets": [

@@ -1,33 +1,29 @@
-# Fix: auto labour/OH on the FINAL complete_production_order in 07
+# Three follow-ups: SA routings, WIP variance lines, OH variance discipline
 
-## Root cause
-`07_manufacturing.sql` defines `complete_production_order` **three times**.
-Auto-apply was added to an **earlier** copy; the **last** CREATE OR REPLACE
-(at ~186639) overwrote it without auto-apply. Migration order → last wins.
+## 1. chiefalry_phone.json
+- Removed kit-only note for SA-AUDIO-HAPTIC / SA-ENCLOSURE
+- Added routings:
+  - SA-AUDIO-HAPTIC → WC-FINAL-ASSY 0.3 min/unit
+  - SA-ENCLOSURE-{color} → WC-FINAL-ASSY 0.4 min/unit (expand color)
 
-## This patch
-1. `migrations/tenant/07_manufacturing.sql` — inject auto labour/OH into the **last**
-   `complete_production_order` only (no new migration file).
-2. `tests/e2e_08_manufacturing.rs` — `manufacture_into_warehouse` applies labour + OH
-   before complete (covers all SA bulk builds).
+## 2. 07_manufacturing.sql — calculate_and_post_variances
+- `overhead_variance` only when actual OH amount > 0.01
+- Otherwise NULL (applied-only OH is absorption, not favourable variance)
 
-## Deploy existing tenants
-Editing 07 does not re-run on DBs that already applied it. Re-apply the final
-function definitions:
+## 3. 08_reporting.sql — get_wip_reconciliation
+- New line: **Add: Variance journals (net to WIP)** (references `%-MAT-VAR`, `%-LAB-VAR`, `%-OH-VAR`)
+- Calculated close includes that net so recon difference should drop toward 0
 
+Also refreshes get_manufacturing_variances total/sign from components with null OH = 0.
+
+## Apply
 ```bash
-# Extract or run the three objects from the end of 07:
-#   auto_apply_overhead_for_order
-#   apply_overhead_to_order (idempotent)
-#   complete_production_order (with auto-on-complete)
-psql "$TENANT_URL" -c "\sf manufacturing.complete_production_order"  # optional check
-# After replacing 07 in the repo, for the live test DB:
-psql "$TENANT_URL" -f /tmp/reload_complete.sql   # or paste the last CREATE OR REPLACE bodies
-```
+cd ~/Documents/Projects/Rust/erp-core
+tar xzf fix_three_conversion_followups.tar.gz
+# Prefer fresh tenant (07/08 already applied on old DBs):
+E2E_FRESH_TENANT=1 cargo test --test e2e_08_manufacturing -- --test-threads=1
+E2E_FRESH_TENANT=1 cargo test --test e2e_14_financial_statements -- --nocapture
 
-Simplest for CI tenants: `E2E_FRESH_TENANT=1` so 07 is applied from scratch.
-
-```bash
-cargo test --test e2e_08_manufacturing -- --test-threads=1
-cargo test --test e2e_14_financial_statements -- --nocapture
+# Existing tenant: re-CREATE OR REPLACE the variance + WIP functions from 07/08
+psql "$TENANT_URL" -c "SELECT manufacturing.calculate_and_post_variances"  # after replacing 07
 ```

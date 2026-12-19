@@ -4342,7 +4342,14 @@ BEGIN
     END IF;
 
     v_mat_var := v_act_mat - v_std_mat;
-    v_oh_var  := v_act_oh  - v_app_oh;
+
+    -- Overhead variance only when actual OH was recorded (same discipline as labour).
+    -- Applied-only predetermined OH is absorption, not a favourable variance.
+    IF v_act_oh IS NOT NULL AND ABS(v_act_oh) > 0.01 THEN
+        v_oh_var := v_act_oh - v_app_oh;
+    ELSE
+        v_oh_var := NULL;
+    END IF;
 
     IF v_has_actual_lab THEN
         v_lab_var := v_act_lab - v_std_lab;
