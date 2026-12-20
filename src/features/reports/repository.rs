@@ -768,7 +768,7 @@ impl ReportRepository for PostgresReportRepo {
         .bind(period_start)
         .bind(period_end)
         .fetch_all(pool)
-        .await?;
+        .await?; 
 
         // 3. Calculate adjustments
         let mut non_cash_adjustments: BigDecimal = BigDecimal::zero();
