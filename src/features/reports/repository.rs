@@ -203,16 +203,18 @@ impl ReportRepository for PostgresReportRepo {
                 acc.category,
                 acc.normal_balance,
                 acc.is_contra,
-                COALESCE(SUM(te.debit) FILTER (WHERE te.created_at <= $1), 0)
-                - COALESCE(SUM(te.credit) FILTER (WHERE te.created_at <= $1), 0)
+                COALESCE(SUM(te.debit) FILTER (WHERE txn.txn_date <= $1), 0)
+                - COALESCE(SUM(te.credit) FILTER (WHERE txn.txn_date <= $1), 0)
                     AS balance
                 FROM accounting.accounts acc
                 LEFT JOIN accounting.transaction_entries te
                     ON te.account_uuid = acc.uuid
+                LEFT JOIN accounting.transactions txn
+                    ON txn.uuid = te.transaction_uuid
                 WHERE acc.category IN ('asset', 'liability', 'equity')
                 GROUP BY acc.code, acc.name, acc.parent_code,
                     acc.category, acc.normal_balance, acc.is_contra
-            "#,
+            "#
         )
         .bind(as_of)
         .fetch_all(pool)
@@ -736,34 +738,28 @@ impl ReportRepository for PostgresReportRepo {
         // 2. Fetch all relevant account balances
         let accounts: Vec<AccountBalance> = sqlx::query_as::<_, AccountBalance>(
             r#"
-        SELECT
-            a.code,
-            a.name,
-            a.category,
-            a.cash_flow_category,
-            a.normal_balance,
-            a.is_contra,
-            -- Ending balance
-            a.current_balance as end_balance,
-            -- Beginning balance (from before period)
-            COALESCE(
-                (SELECT current_balance FROM accounting.accounts WHERE code = a.code),
-                0
-            ) -
-            COALESCE(
-                SUM(te.amount) FILTER (WHERE te.created_at BETWEEN $1 AND $2),
-                0
-            ) as begin_balance
-        FROM accounting.accounts a
-        LEFT JOIN accounting.transaction_entries te
-            ON te.account_uuid = a.uuid
-        WHERE a.is_active = true
-          AND a.cash_flow_category IS NOT NULL
-          AND a.cash_flow_category IN ('non-cash', 'working-capital', 'investing', 'financing')
-          AND a.current_balance != 0
-        GROUP BY a.code, a.name, a.category, a.cash_flow_category,
-                 a.normal_balance, a.is_contra, a.current_balance
-        "#,
+            SELECT
+                a.code, a.name, a.category, a.cash_flow_category, a.normal_balance,
+                a.is_contra, a.current_balance AS end_balance,
+                COALESCE(a.current_balance, 0) - COALESCE(
+                    SUM(te.amount) FILTER (
+                        WHERE txn.txn_date BETWEEN $1 AND $2
+                    ), 0
+                ) AS begin_balance
+            FROM accounting.accounts a
+            LEFT JOIN accounting.transaction_entries te
+                ON te.account_uuid = a.uuid
+            LEFT JOIN accounting.transactions txn
+                ON txn.uuid = te.transaction_uuid
+            WHERE a.is_active = true
+              AND a.cash_flow_category IS NOT NULL
+              AND a.cash_flow_category IN (
+                  'non-cash', 'working-capital', 'investing', 'financing'
+              )
+              AND a.current_balance != 0
+            GROUP BY a.code, a.name, a.category, a.cash_flow_category,
+                a.normal_balance, a.is_contra, a.current_balance
+        "#
         )
         .bind(period_start)
         .bind(period_end)
@@ -926,75 +922,39 @@ impl ReportRepository for PostgresReportRepo {
             .map(|n: &Node| n.total.clone())
             .sum::<BigDecimal>();
 
-        // Book cash balances are authoritative (must match cashbook / TB cash+bank)
-        let opening_cash: BigDecimal = sqlx::query_scalar::<_, BigDecimal>(
+        // Cash balances are calculated using the accounting date,
+        // not the wall-clock entry creation timestamp.
+        let opening_cash: BigDecimal = sqlx::query_scalar(
             r#"
-                SELECT COALESCE(SUM(te.debit - te.credit), 0)
-                FROM accounting.transaction_entries te
-                JOIN accounting.accounts acc ON acc.uuid = te.account_uuid
-                WHERE acc.cash_flow_category = 'cash'
-                  AND te.created_at < $1
+            SELECT COALESCE(SUM(te.debit - te.credit), 0)
+            FROM accounting.transaction_entries te
+            JOIN accounting.accounts acc
+                ON acc.uuid = te.account_uuid
+            JOIN accounting.transactions txn
+                ON txn.uuid = te.transaction_uuid
+            WHERE acc.cash_flow_category = 'cash'
+              AND txn.txn_date < $1
             "#,
         )
         .bind(period_start)
         .fetch_one(pool)
-        .await
-        .unwrap_or_else(|_| BigDecimal::zero());
-
-        let closing_cash: BigDecimal = sqlx::query_scalar::<_, BigDecimal>(
+        .await?;
+        
+        let closing_cash: BigDecimal = sqlx::query_scalar(
             r#"
-                SELECT COALESCE(SUM(te.debit - te.credit), 0)
-                FROM accounting.transaction_entries te
-                JOIN accounting.accounts acc ON acc.uuid = te.account_uuid
-                WHERE acc.cash_flow_category = 'cash'
-                  AND te.created_at <= ($1::date + INTERVAL '1 day' - INTERVAL '1 second')
+            SELECT COALESCE(SUM(te.debit - te.credit), 0)
+            FROM accounting.transaction_entries te
+            JOIN accounting.accounts acc
+                ON acc.uuid = te.account_uuid
+            JOIN accounting.transactions txn
+                ON txn.uuid = te.transaction_uuid
+            WHERE acc.cash_flow_category = 'cash'
+              AND txn.txn_date <= $1
             "#,
         )
         .bind(period_end)
         .fetch_one(pool)
-        .await
-        .unwrap_or_else(|_| BigDecimal::zero());
-
-        // Prefer inclusive end-of-day via date on txn if created_at is noisy
-        let closing_cash = {
-            let alt: BigDecimal = sqlx::query_scalar::<_, BigDecimal>(
-                r#"
-                    SELECT COALESCE(SUM(te.debit - te.credit), 0)
-                    FROM accounting.transaction_entries te
-                    JOIN accounting.accounts acc ON acc.uuid = te.account_uuid
-                    JOIN accounting.transactions txn ON txn.uuid = te.transaction_uuid
-                    WHERE acc.cash_flow_category = 'cash'
-                      AND txn.txn_date <= $1
-                "#,
-            )
-            .bind(period_end)
-            .fetch_one(pool)
-            .await
-            .unwrap_or(closing_cash.clone());
-            if alt.abs() > BigDecimal::zero() {
-                alt
-            } else {
-                closing_cash
-            }
-        };
-
-        let opening_cash = {
-            let alt: BigDecimal = sqlx::query_scalar::<_, BigDecimal>(
-                r#"
-                    SELECT COALESCE(SUM(te.debit - te.credit), 0)
-                    FROM accounting.transaction_entries te
-                    JOIN accounting.accounts acc ON acc.uuid = te.account_uuid
-                    JOIN accounting.transactions txn ON txn.uuid = te.transaction_uuid
-                    WHERE acc.cash_flow_category = 'cash'
-                      AND txn.txn_date < $1
-                "#,
-            )
-            .bind(period_start)
-            .fetch_one(pool)
-            .await
-            .unwrap_or(opening_cash.clone());
-            alt
-        };
+        .await?;
 
         let book_net = closing_cash.clone() - opening_cash.clone();
 
@@ -1082,18 +1042,20 @@ impl ReportRepository for PostgresReportRepo {
                 acc.normal_balance,
                 acc.is_contra,
                 COALESCE(
-                    SUM(te.debit) FILTER (WHERE te.created_at BETWEEN $1 AND $2), 0
+                    SUM(te.debit) FILTER (WHERE txn.txn_date BETWEEN $1 AND $2), 0
                 )
                 - COALESCE(
-                    SUM(te.credit) FILTER (WHERE te.created_at BETWEEN $1 AND $2), 0
+                    SUM(te.credit) FILTER (WHERE txn.txn_date BETWEEN $1 AND $2), 0
                 ) AS balance
                 FROM accounting.accounts acc
                 LEFT JOIN accounting.transaction_entries te
                     ON te.account_uuid = acc.uuid
+                LEFT JOIN accounting.transactions txn
+                    ON txn.uuid = te.transaction_uuid
                 WHERE acc.category IN ('income', 'expense')
                 GROUP BY acc.code, acc.name, acc.parent_code,
                     acc.category, acc.normal_balance, acc.is_contra
-            "#,
+            "#
         )
         .bind(period_start)
         .bind(period_end)
@@ -1437,18 +1399,19 @@ impl ReportRepository for PostgresReportRepo {
             movement: BigDecimal,
         }
 
-        // Date basis matches TB / BS: entry timestamp date, with txn_date when present.
+        // Use the accounting transaction date consistently with the
+        // trial balance and the other financial statements.
         let rows: Vec<EqRow> = sqlx::query_as::<_, EqRow>(
             r#"
             SELECT
                 a.code,
                 a.name,
                 COALESCE(SUM(te.debit - te.credit) FILTER (
-                    WHERE COALESCE(txn.txn_date, te.created_at::date) < $1
+                    WHERE txn.txn_date < $1
                 ), 0) AS opening,
                 COALESCE(SUM(te.debit - te.credit) FILTER (
-                    WHERE COALESCE(txn.txn_date, te.created_at::date) >= $1
-                      AND COALESCE(txn.txn_date, te.created_at::date) <= $2
+                    WHERE txn.txn_date >= $1
+                      AND txn.txn_date <= $2
                 ), 0) AS movement
             FROM accounting.accounts a
             LEFT JOIN accounting.transaction_entries te
