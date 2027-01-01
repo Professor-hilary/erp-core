@@ -221,7 +221,7 @@ RETURNS TABLE (
 $$
 WITH RECURSIVE
 
--- 1. Compute raw balances for all relevant accounts
+-- Economic date = transactions.txn_date (never entry created_at).
 account_balances AS (
     SELECT
         acc.uuid,
@@ -231,16 +231,17 @@ account_balances AS (
         acc.parent_code,
         acc.normal_balance,
         acc.is_contra,
-        COALESCE(SUM(te.debit) FILTER (WHERE te.created_at <= as_of), 0)
-      - COALESCE(SUM(te.credit) FILTER (WHERE te.created_at <= as_of), 0) AS raw_balance
+        COALESCE(SUM(te.debit) FILTER (WHERE txn.txn_date <= as_of), 0)
+      - COALESCE(SUM(te.credit) FILTER (WHERE txn.txn_date <= as_of), 0) AS raw_balance
     FROM accounting.accounts acc
     LEFT JOIN accounting.transaction_entries te
         ON te.account_uuid = acc.uuid
+    LEFT JOIN accounting.transactions txn
+        ON txn.uuid = te.transaction_uuid
     WHERE acc.category IN ('asset', 'equity', 'liability')
     GROUP BY acc.uuid, acc.code, acc.name, acc.category, acc.parent_code, acc.normal_balance, acc.is_contra
 ),
 
--- 2. Include parent accounts that may have zero balances
 all_relevant_accounts AS (
     SELECT * FROM account_balances
     UNION
@@ -260,7 +261,6 @@ all_relevant_accounts AS (
     AND acc.code NOT IN (SELECT code FROM account_balances)
 ),
 
--- 3. Normalize signs: positive for assets/expenses, negative for liabilities/equity
 signed_accounts AS (
     SELECT
         code,
@@ -275,7 +275,6 @@ signed_accounts AS (
     FROM all_relevant_accounts
 ),
 
--- 4. Recursive roll-up tree
 tree AS (
     SELECT
         code,
@@ -304,7 +303,6 @@ tree AS (
         ON p.code = c.parent_code
 )
 
--- 5. Select one row per account with rolled-up total balance
 SELECT DISTINCT ON (code)
     code,
     name,
@@ -315,6 +313,8 @@ SELECT DISTINCT ON (code)
 FROM tree
 ORDER BY code, depth DESC;
 $$ LANGUAGE sql STABLE;
+
+
 
 -- ===================================================
 -- 2 Trial Balance Statement
@@ -391,17 +391,19 @@ account_balances AS (
         acc.is_contra,
         COALESCE(
             SUM(te.debit) FILTER (
-                WHERE te.created_at BETWEEN period_start AND period_end
+                WHERE txn.txn_date BETWEEN period_start AND period_end
             ), 0
         )
       - COALESCE(
             SUM(te.credit) FILTER (
-                WHERE te.created_at BETWEEN period_start AND period_end
+                WHERE txn.txn_date BETWEEN period_start AND period_end
             ), 0
         ) AS raw_balance
     FROM accounting.accounts acc
     LEFT JOIN accounting.transaction_entries te
         ON te.account_uuid = acc.uuid
+    LEFT JOIN accounting.transactions txn
+        ON txn.uuid = te.transaction_uuid
     WHERE acc.category IN ('income', 'expense')
     GROUP BY acc.uuid, acc.code, acc.name, acc.category,
              acc.parent_code, acc.normal_balance, acc.is_contra
@@ -409,9 +411,7 @@ account_balances AS (
 
 all_relevant_accounts AS (
     SELECT * FROM account_balances
-
     UNION
-
     SELECT
         acc.uuid,
         acc.code,
@@ -482,10 +482,10 @@ SELECT DISTINCT ON (code)
     path,
     total_balance AS balance
 FROM tree
-WHERE total_balance <> 0
 ORDER BY code, depth DESC;
-
 $$ LANGUAGE sql STABLE;
+
+
 
 -- ===================================================
 -- 4 Cash Flow Statement - Indirect
@@ -514,16 +514,18 @@ account_changes AS (
         acc.code,
         acc.name,
         acc.category,
-        COALESCE(SUM(te.debit) FILTER (WHERE te.created_at <= end_date), 0)
-      - COALESCE(SUM(te.credit) FILTER (WHERE te.created_at <= end_date), 0)
+        COALESCE(SUM(te.debit) FILTER (WHERE txn.txn_date <= end_date), 0)
+      - COALESCE(SUM(te.credit) FILTER (WHERE txn.txn_date <= end_date), 0)
         -
         (
-            COALESCE(SUM(te.debit) FILTER (WHERE te.created_at < start_date), 0)
-          - COALESCE(SUM(te.credit) FILTER (WHERE te.created_at < start_date), 0)
+            COALESCE(SUM(te.debit) FILTER (WHERE txn.txn_date < start_date), 0)
+          - COALESCE(SUM(te.credit) FILTER (WHERE txn.txn_date < start_date), 0)
         ) AS delta
     FROM accounting.accounts acc
     LEFT JOIN accounting.transaction_entries te
         ON te.account_uuid = acc.uuid
+    LEFT JOIN accounting.transactions txn
+        ON txn.uuid = te.transaction_uuid
     GROUP BY acc.code, acc.name, acc.category
 ),
 
@@ -575,6 +577,8 @@ SELECT * FROM (
 -- WHERE amount IS NOT NULL;
 $$ LANGUAGE sql STABLE;
 
+
+
 -- ===================================================
 -- 4 Statement of Cash Flow - v2
 -- ===================================================
@@ -612,7 +616,7 @@ cash_txns AS (
         SUM(te.credit) AS total_credit
     FROM accounting.transaction_entries te
     JOIN accounting.accounts acc ON acc.uuid = te.account_uuid
-    WHERE te.created_at BETWEEN start_date AND end_date
+    WHERE txn.txn_date BETWEEN start_date AND end_date
       -- Include all accounts that actually affect cash
       AND (acc.code LIKE '11%' OR acc.code LIKE '12%' OR acc.code LIKE '21%' OR acc.code LIKE '22%' OR acc.category = 'equity')
     GROUP BY acc.uuid, acc.code, acc.name, acc.parent_code, acc.category
@@ -687,6 +691,8 @@ FROM tree
 ORDER BY code, depth DESC;
 $$ LANGUAGE sql STABLE;
 
+
+
 -- ===================================================
 -- 5 Statement of Change of Equity
 -- ===================================================
@@ -706,12 +712,14 @@ WITH opening AS (
         acc.code,
         acc.name,
         'Opening Balance' AS description,
-        COALESCE(SUM(te.debit) FILTER (WHERE te.created_at < start_date), 0)
-      - COALESCE(SUM(te.credit) FILTER (WHERE te.created_at < start_date), 0)
+        COALESCE(SUM(te.debit) FILTER (WHERE txn.txn_date < start_date), 0)
+      - COALESCE(SUM(te.credit) FILTER (WHERE txn.txn_date < start_date), 0)
         AS amount
     FROM accounting.accounts acc
     LEFT JOIN accounting.transaction_entries te
         ON te.account_uuid = acc.uuid
+    LEFT JOIN accounting.transactions txn
+        ON txn.uuid = te.transaction_uuid
     WHERE acc.category = 'equity'
     GROUP BY acc.code, acc.name
 ),
@@ -721,12 +729,14 @@ changes AS (
         acc.code,
         acc.name,
         'Movements During Period' AS description,
-        COALESCE(SUM(te.debit) FILTER (WHERE te.created_at BETWEEN start_date AND end_date), 0)
-      - COALESCE(SUM(te.credit) FILTER (WHERE te.created_at BETWEEN start_date AND end_date), 0)
+        COALESCE(SUM(te.debit) FILTER (WHERE txn.txn_date BETWEEN start_date AND end_date), 0)
+      - COALESCE(SUM(te.credit) FILTER (WHERE txn.txn_date BETWEEN start_date AND end_date), 0)
         AS amount
     FROM accounting.accounts acc
     LEFT JOIN accounting.transaction_entries te
         ON te.account_uuid = acc.uuid
+    LEFT JOIN accounting.transactions txn
+        ON txn.uuid = te.transaction_uuid
     WHERE acc.category = 'equity'
     GROUP BY acc.code, acc.name
 ),
@@ -747,6 +757,8 @@ UNION ALL
 SELECT * FROM net_income
 ORDER BY code, description;
 $$ LANGUAGE sql STABLE;
+
+
 
 -- ===================================================
 -- 6 Balancesheet Compare Multiple Periods
