@@ -28,7 +28,7 @@ async fn raise_equity() -> E2eResult<()> {
         .await
         .map_err(|e| e.to_string())?;
     ctx.save_state()?;
-    ctx.assert_trial_balance_ok("2026-01-31")
+    ctx.assert_trial_balance_ok("2027-01-31")
         .await
         .map_err(|e| e.to_string())?;
 
@@ -102,8 +102,8 @@ async fn debt_facility_lifecycle() -> E2eResult<()> {
                 "day_count_convention": "ACT/365",
                 "payment_frequency": "QUARTERLY",
                 "amortization_type": "AMORTIZING",
-                "effective_date": "2026-01-10",
-                "maturity_date": "2028-01-10",
+                "effective_date": "2027-01-10",
+                "maturity_date": "2037-01-10",
                 "commitment_fee_bps": "50",
                 "collateral_required": true,
                 "is_secured": true,
@@ -144,8 +144,8 @@ async fn debt_facility_lifecycle() -> E2eResult<()> {
             json!({
                 "facility_id": facility_id,
                 "amount": "60000000",
-                "drawdown_date": "2026-01-15",
-                "value_date": "2026-01-15",
+                "drawdown_date": "2027-01-15",
+                "value_date": "2027-01-15",
                 "currency_id": ugx,
                 "cash_account_code": cash,
                 "loan_liability_code": loan_liab,
@@ -182,8 +182,8 @@ async fn debt_facility_lifecycle() -> E2eResult<()> {
             &format!("/api/capital/facilities/{facility_id}/accruals"),
             json!({
                 "facility_id": facility_id,
-                "period_start": "2026-01-15",
-                "period_end": "2026-01-31",
+                "period_start": "2027-01-15",
+                "period_end": "2027-01-31",
                 "principal_base": "60000000",
                 "annual_rate": "0.12",
                 "day_count": 16,
@@ -206,7 +206,7 @@ async fn debt_facility_lifecycle() -> E2eResult<()> {
             json!({
                 "facility_id": facility_id,
                 "sequence_no": 1,
-                "due_date": "2026-04-15",
+                "due_date": "2027-04-15",
                 "principal_due": "5000000",
                 "interest_due": interest_amt,
                 "fee_due": "0",
@@ -225,7 +225,7 @@ async fn debt_facility_lifecycle() -> E2eResult<()> {
     let mut repay_body = json!({
         "facility_id": facility_id,
         "schedule_id": schedule_id,
-        "repayment_date": "2026-01-31",
+        "repayment_date": "2027-01-31",
         "principal_amount": "5000000",
         "interest_amount": interest_amt,
         "fee_amount": "0",
@@ -259,7 +259,7 @@ async fn debt_facility_lifecycle() -> E2eResult<()> {
             json!({
                 "facility_id": facility_id,
                 "fee_type": "COMMITMENT",
-                "fee_date": "2026-01-10",
+                "fee_date": "2027-01-10",
                 "amount": "125000",   // 0.5% * undrawn 40m / 4 for quarter-ish
                 "currency_id": ugx,
                 "description": "Commitment fee on undrawn"
@@ -287,7 +287,7 @@ async fn debt_facility_lifecycle() -> E2eResult<()> {
                 "operator": ">=",
                 "threshold_min": "1.25",
                 "measurement_frequency": "QUARTERLY",
-                "effective_date": "2026-01-10",
+                "effective_date": "2027-01-10",
                 "status": "ACTIVE"
             }),
         )
@@ -317,7 +317,7 @@ async fn debt_facility_lifecycle() -> E2eResult<()> {
     );
 
     // ----- 10. Trial balance -----
-    ctx.assert_trial_balance_ok("2026-01-31")
+    ctx.assert_trial_balance_ok("2027-01-31")
         .await
         .map_err(|e| e.to_string())?;
     println!("✓ trial balance OK after debt lifecycle");
@@ -344,8 +344,8 @@ async fn debt_facility_lifecycle() -> E2eResult<()> {
                     "day_count_convention": "ACT/365",
                     "payment_frequency": "QUARTERLY",
                     "amortization_type": "AMORTIZING",
-                    "effective_date": "2026-01-10",
-                    "maturity_date": "2029-01-10",
+                    "effective_date": "2027-01-10",
+                    "maturity_date": "2030-01-10",
                     "commitment_fee_bps": "50",
                     "collateral_required": false,
                     "is_secured": false,
@@ -521,7 +521,7 @@ async fn equity_share_issue_lifecycle() -> E2eResult<()> {
         "shareholder_id": sh_founder,
         "shares": 50_000,
         "price_per_share": "1000",
-        "issue_date": "2026-01-08",
+        "issue_date": "2027-01-08",
         "currency_id": ugx,
         "cash_account_code": cash,
         "share_capital_code": share_cap,
@@ -557,7 +557,7 @@ async fn equity_share_issue_lifecycle() -> E2eResult<()> {
                 "shareholder_id": sh_investor,
                 "shares": 20_000,
                 "price_per_share": "1500",
-                "issue_date": "2026-01-12",
+                "issue_date": "2027-01-12",
                 "currency_id": ugx,
                 "cash_account_code": cash,
                 "share_capital_code": share_cap,
@@ -588,7 +588,7 @@ async fn equity_share_issue_lifecycle() -> E2eResult<()> {
                 "original_principal": "0",
                 "face_value": "0",
                 "issue_price": "0",
-                "effective_date": "2026-01-12",
+                "effective_date": "2027-01-12",
                 "is_perpetual": true,
                 "status": "active",
                 "notes": "Registry-only instrument for SAFE tracking"
@@ -628,7 +628,7 @@ async fn equity_share_issue_lifecycle() -> E2eResult<()> {
     println!("✓ get share class");
 
     // ----- 8. TB -----
-    ctx.assert_trial_balance_ok("2026-01-31")
+    ctx.assert_trial_balance_ok("2027-01-31")
         .await
         .map_err(|e| e.to_string())?;
     println!("✓ trial balance OK after equity issue");

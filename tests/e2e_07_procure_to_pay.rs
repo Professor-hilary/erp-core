@@ -132,8 +132,8 @@ async fn procure_to_pay() -> E2eResult<()> {
             json!({
                 "bill_number": format!("BILL-{}", chrono::Utc::now().timestamp_millis()),
                 "vendor_uuid": vendor_uuid,
-                "bill_date": "2026-01-20",
-                "due_date": "2026-02-20",
+                "bill_date": "2027-01-20",
+                "due_date": "2027-02-20",
                 "reference": format!("PO-{}-RM", line.meta.id),
                 "settlement_type": "credit",
                 "payment_status": "unpaid",
@@ -228,8 +228,8 @@ async fn procure_to_pay() -> E2eResult<()> {
             json!({
                 "bill_number": format!("CASH-BILL-{}", chrono::Utc::now().timestamp_millis()),
                 "vendor_uuid": vendor_uuid,
-                "bill_date": "2026-01-22",
-                "due_date": "2026-01-22",
+                "bill_date": "2027-01-22",
+                "due_date": "2027-01-22",
                 "reference": "CASH-E2E",
                 "settlement_type": "cash",
                 "payment_status": "paid",
@@ -267,7 +267,7 @@ async fn procure_to_pay() -> E2eResult<()> {
     println!("✓ cash purchase posted");
 
     // ----- 7. Trial balance still healthy -----
-    ctx.assert_trial_balance_ok("2026-01-31")
+    ctx.assert_trial_balance_ok("2027-01-31")
         .await
         .map_err(|e| e.to_string())?;
     println!("✓ trial balance OK after procure-to-pay");

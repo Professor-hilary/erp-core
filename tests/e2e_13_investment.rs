@@ -23,10 +23,10 @@ async fn investment_case_pipeline() -> E2eResult<()> {
             "/api/investment/programs",
             json!({
                 "program_code": format!("PROG-{}", chrono::Utc::now().timestamp_millis() % 100000),
-                "name": "Capacity Expansion 2026",
+                "name": "Capacity Expansion 2027",
                 "description": "E2E program",
-                "horizon_start": "2026-01-01",
-                "horizon_end": "2028-12-31"
+                "horizon_start": "2027-01-01",
+                "horizon_end": "2029-12-31"
             }),
         )
         .await
@@ -132,7 +132,7 @@ async fn investment_case_pipeline() -> E2eResult<()> {
     println!("✓ portfolio board");
 
     // Investment is decisioning, not always GL — still assert TB unbroken
-    ctx.assert_trial_balance_ok("2026-01-31")
+    ctx.assert_trial_balance_ok("2027-01-31")
         .await
         .map_err(|e| e.to_string())?;
 
@@ -232,9 +232,9 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
             json!({
                 "target_legal_name": "ABG Manufacturers Limited",
                 "target_short_name": "ABG",
-                "instrument_code": "EQ-ABG-CTRL-2026",
+                "instrument_code": "EQ-ABG-CTRL-2027",
                 "instrument_name": "Controlling ordinary stake — ABG Manufacturers",
-                "acquisition_date": "2026-03-15",
+                "acquisition_date": "2027-03-15",
                 "currency_id": ugx,
                 "total_consideration": "100000000",
                 "cash_paid": "50000000",
@@ -268,7 +268,7 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
         .as_array()
         .into_iter()
         .flatten()
-        .any(|i| i["instrument_code"].as_str() == Some("EQ-ABG-CTRL-2026"));
+        .any(|i| i["instrument_code"].as_str() == Some("EQ-ABG-CTRL-2027"));
     assert!(has_abg, "ABG instrument not listed");
     println!("✓ ABG instrument on capital register");
 
@@ -278,7 +278,7 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
         .post(
             "/api/transactions/create",
             json!({
-                "txn_date": "2026-03-16",
+                "txn_date": "2027-03-16",
                 "reference": "BANK-DEP-90M",
                 "description": "Deposit excess cash on hand to bank accounts",
                 "module": "treasury",
@@ -306,7 +306,7 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
 
     let (s, tb) = ctx
         .client
-        .get("/api/reports/trial-balance?as_of=2026-12-31")
+        .get("/api/reports/trial-balance?as_of=2027-12-31")
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "TB after ABG: {s}");
@@ -343,7 +343,7 @@ async fn abg_controlling_stake_purchase() -> E2eResult<()> {
         bal("220501")
     );
 
-    ctx.assert_trial_balance_ok("2026-12-31")
+    ctx.assert_trial_balance_ok("2027-12-31")
         .await
         .map_err(|e| e.to_string())?;
     println!("✅ abg_controlling_stake_purchase OK for {}", ctx.company_name);

@@ -238,7 +238,7 @@ async fn workforce_hire_to_active_path() -> E2eResult<()> {
                 "last_name": "Hire",
                 "email": email,
                 "phone_number": "+256700000099",
-                "hire_date": "2026-06-01",
+                "hire_date": "2027-06-01",
                 "department_uuid": dept,
                 "job_title_uuid": title,
                 "employment_type": "Full-time",
@@ -292,7 +292,7 @@ async fn workforce_hire_to_active_path() -> E2eResult<()> {
             json!({
                 "employee_uuid": emp_id,
                 "contract_type": "Permanent",
-                "start_date": "2026-06-01",
+                "start_date": "2027-06-01",
                 "job_title_uuid": title,
                 "department_uuid": dept,
                 "basic_salary": "1200000",
@@ -413,8 +413,8 @@ async fn workforce_leave_type_and_request() -> E2eResult<()> {
                 json!({
                     "employee_uuid": sample,
                     "leave_type_uuid": lt,
-                    "start_date": "2026-08-10",
-                    "end_date": "2026-08-12",
+                    "start_date": "2027-08-10",
+                    "end_date": "2027-08-12",
                     "days": "3",
                     "reason": "e2e leave"
                 }),
@@ -479,7 +479,7 @@ async fn workforce_contract_amendment_salary() -> E2eResult<()> {
         .post(
             &format!("/api/workforce/contracts/{contract_uuid}/amendments"),
             json!({
-                "effective_date": "2026-07-01",
+                "effective_date": "2027-07-01",
                 "amendment_type": "SALARY",
                 "basic_salary": "1650000",
                 "notes": "e2e mid-year increase"
@@ -489,7 +489,7 @@ async fn workforce_contract_amendment_salary() -> E2eResult<()> {
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "salary amendment must succeed: {s} {body}");
 
-    // effective_date 2026-07-01 is in the past relative to current wall clock →
+    // effective_date 2027-07-01 is in the past relative to current wall clock →
     // live contract basic_salary must materialise to 1,650,000.
     let (s, body) = ctx
         .client

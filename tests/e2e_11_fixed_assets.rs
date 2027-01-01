@@ -201,13 +201,13 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
                     ),
                     "class_id": class_id,
                     "location": "Plant",
-                    "acquisition_date": "2026-01-01",
+                    "acquisition_date": "2027-01-01",
                     "original_cost": format!("{cost:.0}"),
                     "is_capitalized": false,
                     "useful_life_years": life,
                     "residual_value": format!("{residual:.0}"),
                     "depreciation_method": "Straight_Line",
-                    "depreciation_start_date": "2026-01-01",
+                    "depreciation_start_date": "2027-01-01",
                     "status": "In_Use"
                 }),
             )
@@ -223,7 +223,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
                 "/api/fixedassets/asset/capitalize",
                 json!({
                     "asset_uuid": asset_id,
-                    "date": "2026-01-01",
+                    "date": "2027-01-01",
                     "costs": []
                 }),
             )
@@ -238,7 +238,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
     let expected_min = created.iter().map(|(_, _, c)| *c).sum::<f64>();
     let (s, tb) = ctx
         .client
-        .get("/api/reports/trial-balance?as_of=2026-01-31")
+        .get("/api/reports/trial-balance?as_of=2027-01-31")
         .await
         .map_err(|e| e.to_string())?;
     assert!(ok(s), "TB after FA: {s} {tb}");
@@ -287,7 +287,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         .client
         .post(
             "/api/fixedassets/depreciation/run",
-            json!({ "period_date": "2026-01-31" }),
+            json!({ "period_date": "2027-01-31" }),
         )
         .await
         .map_err(|e| e.to_string())?;
@@ -305,7 +305,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
                 "/api/fixedassets/disposal/create",
                 json!({
                     "asset_id": asset_id,
-                    "disposal_date": "2026-02-15",
+                    "disposal_date": "2027-02-15",
                     "proceeds": "1000",
                     "reason": format!("e2e dispose {code}")
                 }),
@@ -319,7 +319,7 @@ async fn fixed_asset_lifecycle() -> E2eResult<()> {
         }
     }
 
-    ctx.assert_trial_balance_ok("2026-02-28")
+    ctx.assert_trial_balance_ok("2027-02-28")
         .await
         .map_err(|e| e.to_string())?;
     println!(

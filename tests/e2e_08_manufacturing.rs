@@ -177,8 +177,8 @@ async fn manufacture_into_warehouse(
                 "order_number": order_no,
                 "product_item_uuid": product_uuid.to_string(),
                 "quantity_ordered": qty,
-                "start_date": "2026-01-08",
-                "expected_completion_date": "2026-01-14"
+                "start_date": "2027-01-08",
+                "expected_completion_date": "2027-01-14"
             }),
         )
         .await
@@ -324,8 +324,8 @@ async fn restock_rms_for_qty(
             json!({
                 "bill_number": format!("BILL-MFG-{}", chrono::Utc::now().timestamp_millis()),
                 "vendor_uuid": vendor_uuid,
-                "bill_date": "2026-01-10",
-                "due_date": "2026-01-31",
+                "bill_date": "2027-01-10",
+                "due_date": "2027-01-31",
                 "reference": format!("RESTOCK-MFG-qty-{qty}"),
                 "settlement_type": "credit",
                 "payment_status": "unpaid",
@@ -668,7 +668,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
                         ),
                         "version": "1",
                         "base_quantity": 1,
-                        "effective_date": "2026-01-01",
+                        "effective_date": "2027-01-01",
                         "status": "active",
                         "is_default": true
                     }),
@@ -765,8 +765,8 @@ async fn manufacturing_flow() -> E2eResult<()> {
         .post(
             "/api/manufacturing/create/overhead-rate",
             json!({
-                "period_start": "2026-01-01",
-                "period_end": "2026-12-31",
+                "period_start": "2027-01-01",
+                "period_end": "2027-12-31",
                 "allocation_base": "DirectLaborHours",
                 "estimated_overhead": "12000000",  // budgeted MOH
                 "estimated_base": "800",           // budgeted labor hours
@@ -885,8 +885,8 @@ async fn manufacturing_flow() -> E2eResult<()> {
                 "product_item_uuid": fg_uuid,
                 // "quantity_ordered": "10",
                 "quantity_ordered": production_qty_str,
-                "start_date": "2026-01-15",
-                "expected_completion_date": "2026-01-25"
+                "start_date": "2027-01-15",
+                "expected_completion_date": "2027-01-25"
             }),
         )
         .await
@@ -1140,7 +1140,7 @@ async fn manufacturing_flow() -> E2eResult<()> {
     // =========================================================================
     // 11. Trial balance (balanced ≠ correct unit cost, but required)
     // =========================================================================
-    ctx.assert_trial_balance_ok("2026-01-31")
+    ctx.assert_trial_balance_ok("2027-01-31")
         .await
         .map_err(|e| e.to_string())?;
     println!("✓ trial balance OK after manufacturing");
@@ -1236,8 +1236,8 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
             json!({
                 "bill_number": format!("BILL-PART-{}", chrono::Utc::now().timestamp_millis()),
                 "vendor_uuid": vendor_uuid,
-                "bill_date": "2026-02-01",
-                "due_date": "2026-02-28",
+                "bill_date": "2027-02-01",
+                "due_date": "2027-02-28",
                 "reference": "RESTOCK-FOR-PARTIAL-PO",
                 "settlement_type": "credit",
                 "payment_status": "unpaid",
@@ -1275,8 +1275,8 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
                 "order_number": order_no,
                 "product_item_uuid": fg_uuid,
                 "quantity_ordered": "4",
-                "start_date": "2026-02-01",
-                "expected_completion_date": "2026-02-10"
+                "start_date": "2027-02-01",
+                "expected_completion_date": "2027-02-10"
             }),
         )
         .await
@@ -1411,7 +1411,7 @@ async fn manufacturing_partial_ops_cert() -> E2eResult<()> {
     );
     println!("✓ partial completion 2/4 still In Progress");
 
-    ctx.assert_trial_balance_ok("2026-02-28")
+    ctx.assert_trial_balance_ok("2027-02-28")
         .await
         .map_err(|e| e.to_string())?;
     println!("✅ manufacturing_partial_ops_cert OK");
@@ -1471,8 +1471,8 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
                 "order_number": order_no,
                 "product_item_uuid": fg_uuid,
                 "quantity_ordered": "2",
-                "start_date": "2026-02-15",
-                "expected_completion_date": "2026-02-20"
+                "start_date": "2027-02-15",
+                "expected_completion_date": "2027-02-20"
             }),
         )
         .await
@@ -1505,7 +1505,7 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
                     "labour_category_uuid": cu,
                     "rate_kind": "Actual",
                     "hourly_rate": "15000",
-                    "effective_from": "2026-01-01"
+                    "effective_from": "2027-01-01"
                 }),
             )
             .await
@@ -1542,7 +1542,7 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
             "/api/manufacturing/timesheet/team",
             json!({
                 "employee_uuids": [emp1, emp2],
-                "work_date": "2026-02-16",
+                "work_date": "2027-02-16",
                 "hours": "4",
                 "activity_type": "Direct",
                 "production_order_uuid": po_uuid,
@@ -1601,7 +1601,7 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
             "/api/manufacturing/attendance/upsert",
             json!({
                 "employee_uuid": emp1,
-                "work_date": "2026-02-16",
+                "work_date": "2027-02-16",
                 "status": "Present",
                 "hours_present": "8"
             }),
@@ -1672,7 +1672,7 @@ async fn manufacturing_labour_actual_path() -> E2eResult<()> {
     assert!(ok(s), "productivity: {s} {prod}");
     println!("✓ productivity report");
 
-    ctx.assert_trial_balance_ok("2026-02-28")
+    ctx.assert_trial_balance_ok("2027-02-28")
         .await
         .map_err(|e| e.to_string())?;
     println!("✅ manufacturing_labour_actual_path OK");
@@ -1720,8 +1720,8 @@ async fn manufacturing_labour_std_only_no_false_actual() -> E2eResult<()> {
                 "order_number": order_no,
                 "product_item_uuid": fg_uuid,
                 "quantity_ordered": "1",
-                "start_date": "2026-02-01",
-                "expected_completion_date": "2026-02-05"
+                "start_date": "2027-02-01",
+                "expected_completion_date": "2027-02-05"
             }),
         )
         .await
@@ -1811,8 +1811,8 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
                 "order_number": order_no,
                 "product_item_uuid": fg_uuid,
                 "quantity_ordered": "10",
-                "start_date": "2026-02-10",
-                "expected_completion_date": "2026-02-20"
+                "start_date": "2027-02-10",
+                "expected_completion_date": "2027-02-20"
             }),
         )
         .await
@@ -1874,7 +1874,7 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
                     "labour_category_uuid": cu,
                     "rate_kind": "Actual",
                     "hourly_rate": "15000",
-                    "effective_from": "2026-01-01"
+                    "effective_from": "2027-01-01"
                 }),
             )
             .await;
@@ -1886,7 +1886,7 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
             "/api/manufacturing/timesheet/team",
             json!({
                 "employee_uuids": [emp1],
-                "work_date": "2026-02-12",
+                "work_date": "2027-02-12",
                 "hours": "9",
                 "activity_type": "Direct",
                 "production_order_uuid": po_uuid,
@@ -1947,7 +1947,7 @@ async fn manufacturing_labour_std_plus_actual_cert() -> E2eResult<()> {
     assert_approx(act_h, 9.0, 0.05, "variance actual_hours");
     println!("✓ labour variance rows actual_hours={act_h}");
 
-    ctx.assert_trial_balance_ok("2026-02-28")
+    ctx.assert_trial_balance_ok("2027-02-28")
         .await
         .map_err(|e| e.to_string())?;
     println!("✅ manufacturing_labour_std_plus_actual_cert OK");
@@ -2169,7 +2169,7 @@ println!("✓ L3 FG-DEEP-VOLUME BOM");
                 "notes": "Deep volume stress routing",
                 "version": "1",
                 "base_quantity": 1,
-                "effective_date": "2026-01-01",
+                "effective_date": "2027-01-01",
                 "status": "active",
                 "is_default": true
             }),
@@ -2247,8 +2247,8 @@ println!("✓ L3 FG-DEEP-VOLUME BOM");
             json!({
                 "bill_number": format!("BILL-DEEP-{}", chrono::Utc::now().timestamp_millis()),
                 "vendor_uuid": vendor_uuid,
-                "bill_date": "2026-02-01",
-                "due_date": "2026-02-28",
+                "bill_date": "2027-02-01",
+                "due_date": "2027-02-28",
                 "reference": "PO-DEEP-BOM-RM",
                 "settlement_type": "credit",
                 "payment_status": "unpaid",
@@ -2286,8 +2286,8 @@ println!("✓ L3 FG-DEEP-VOLUME BOM");
                 "order_number": order_no,
                 "product_item_uuid": fg_uuid,
                 "quantity_ordered": "2",
-                "start_date": "2026-02-05",
-                "expected_completion_date": "2026-02-25"
+                "start_date": "2027-02-05",
+                "expected_completion_date": "2027-02-25"
             }),
         )
         .await
@@ -2343,7 +2343,7 @@ println!("✓ L3 FG-DEEP-VOLUME BOM");
     assert!(ok(s), "apply labor deep: {s} {body}");
     println!("✓ deep routing labour applied");
 
-    ctx.assert_trial_balance_ok("2026-02-28")
+    ctx.assert_trial_balance_ok("2027-02-28")
         .await
         .map_err(|e| e.to_string())?;
     println!("✅ manufacturing_deep_bom_volume OK — 4 levels, {n_lines} leaf issues");
@@ -2505,8 +2505,8 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
                                 .as_millis()
                         ),
                         "vendor_uuid": vendor_uuid,
-                        "bill_date": "2026-03-01",
-                        "due_date": "2026-03-31",
+                        "bill_date": "2027-03-01",
+                        "due_date": "2027-03-31",
                         "reference": "RESTOCK-ACTUAL-COMPLETION",
                         "settlement_type": "credit",
                         "payment_status": "unpaid",
@@ -2567,8 +2567,8 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
                 "order_number": order_no,
                 "product_item_uuid": fg_uuid,
                 "quantity_ordered": "1",
-                "start_date": "2026-03-01",
-                "expected_completion_date": "2026-03-10"
+                "start_date": "2027-03-01",
+                "expected_completion_date": "2027-03-10"
             }),
         )
         .await
@@ -2628,7 +2628,7 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
                     "labour_category_uuid": cu,
                     "rate_kind": "Actual",
                     "hourly_rate": "15000",
-                    "effective_from": "2026-01-01"
+                    "effective_from": "2027-01-01"
                 }),
             )
             .await;
@@ -2640,7 +2640,7 @@ async fn manufacturing_flow_actual_completion() -> E2eResult<()> {
             "/api/manufacturing/timesheet/team",
             json!({
                 "employee_uuids": [emp1, emp2],
-                "work_date": "2026-03-02",
+                "work_date": "2027-03-02",
                 "hours": "2",
                 "activity_type": "Direct",
                 "production_order_uuid": po_uuid,
@@ -2825,8 +2825,8 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
                                 .as_millis()
                         ),
                         "vendor_uuid": vendor_uuid,
-                        "bill_date": "2026-04-01",
-                        "due_date": "2026-04-30",
+                        "bill_date": "2027-04-01",
+                        "due_date": "2027-04-30",
                         "reference": "RESTOCK-NORMAL-COMPLETION",
                         "settlement_type": "credit",
                         "payment_status": "unpaid",
@@ -2872,8 +2872,8 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
                 "order_number": order_no,
                 "product_item_uuid": fg_uuid,
                 "quantity_ordered": "1",
-                "start_date": "2026-04-01",
-                "expected_completion_date": "2026-04-15"
+                "start_date": "2027-04-01",
+                "expected_completion_date": "2027-04-15"
             }),
         )
         .await
@@ -2944,7 +2944,7 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
                     "labour_category_uuid": cu,
                     "rate_kind": "Actual",
                     "hourly_rate": "15000",
-                    "effective_from": "2026-01-01"
+                    "effective_from": "2027-01-01"
                 }),
             )
             .await;
@@ -2956,7 +2956,7 @@ async fn manufacturing_flow_normal_completion() -> E2eResult<()> {
             "/api/manufacturing/timesheet/team",
             json!({
                 "employee_uuids": [emp1, emp2],
-                "work_date": "2026-04-02",
+                "work_date": "2027-04-02",
                 "hours": "2",
                 "activity_type": "Direct",
                 "production_order_uuid": po_uuid,

@@ -331,7 +331,7 @@ async fn payroll_components_and_assignments() -> E2eResult<()> {
                 "employee_uuid": emp,
                 "component_uuid": housing_uuid,
                 "amount": "150000",
-                "effective_from": "2026-01-01"
+                "effective_from": "2027-01-01"
             }),
         )
         .await
@@ -366,9 +366,9 @@ async fn payroll_prepare_payrun() -> E2eResult<()> {
         .post(
             "/api/payroll/payrun/create",
             json!({
-                "pay_period_start": "2026-03-01",
-                "pay_period_end": "2026-03-31",
-                "payment_date": "2026-04-05",
+                "pay_period_start": "2027-03-01",
+                "pay_period_end": "2027-03-31",
+                "payment_date": "2027-04-05",
                 "notes": "e2e March prepare",
                 "payslips": []
             }),
@@ -412,9 +412,9 @@ async fn payroll_process_calculates_and_locks() -> E2eResult<()> {
         .post(
             "/api/payroll/payrun/create",
             json!({
-                "pay_period_start": "2026-04-01",
-                "pay_period_end": "2026-04-30",
-                "payment_date": "2026-05-05",
+                "pay_period_start": "2027-04-01",
+                "pay_period_end": "2027-04-30",
+                "payment_date": "2027-05-05",
                 "notes": "e2e April process",
                 "payslips": []
             }),
@@ -487,9 +487,9 @@ async fn payroll_rejects_cross_month_period() -> E2eResult<()> {
         .post(
             "/api/payroll/payrun/create",
             json!({
-                "pay_period_start": "2026-05-20",
-                "pay_period_end": "2026-06-10",
-                "payment_date": "2026-06-15",
+                "pay_period_start": "2027-05-20",
+                "pay_period_end": "2027-06-10",
+                "payment_date": "2027-06-15",
                 "notes": "cross-month should fail at process",
                 "payslips": []
             }),
@@ -528,9 +528,9 @@ async fn payroll_full_lifecycle() -> E2eResult<()> {
         .post(
             "/api/payroll/payrun/create",
             json!({
-                "pay_period_start": "2026-06-01",
-                "pay_period_end": "2026-06-30",
-                "payment_date": "2026-07-05",
+                "pay_period_start": "2027-06-01",
+                "pay_period_end": "2027-06-30",
+                "payment_date": "2027-07-05",
                 "notes": "e2e June full lifecycle",
                 "payslips": []
             }),
@@ -591,7 +591,7 @@ async fn payroll_full_lifecycle() -> E2eResult<()> {
             "/api/payroll/settle",
             json!({
                 "payrun_uuid": payrun_uuid,
-                "payment_date": "2026-07-05",
+                "payment_date": "2027-07-05",
                 "payment_reference": "E2E-JUNE-NET"
             }),
         )
@@ -614,7 +614,7 @@ async fn payroll_full_lifecycle() -> E2eResult<()> {
             "/api/payroll/remittances/create",
             json!({
                 "payrun_uuid": payrun_uuid,
-                "due_date": "2026-07-15",
+                "due_date": "2027-07-15",
                 "statutory_code": ""
             }),
         )
@@ -649,7 +649,7 @@ async fn payroll_full_lifecycle() -> E2eResult<()> {
                 "/api/payroll/remittances/pay",
                 json!({
                     "remittance_uuid": rem_uuid,
-                    "payment_date": "2026-07-15",
+                    "payment_date": "2027-07-15",
                     "liability_account_uuid": liability,
                     "cash_account_uuid": accounts.cash
                 }),
@@ -661,7 +661,7 @@ async fn payroll_full_lifecycle() -> E2eResult<()> {
     }
     println!("✓ remittances paid n={}", remittances.len());
 
-    ctx.assert_trial_balance_ok("2026-07-31")
+    ctx.assert_trial_balance_ok("2027-07-31")
         .await
         .map_err(|e| e.to_string())?;
     println!("✓ trial balance OK after full payroll lifecycle");
@@ -680,9 +680,9 @@ async fn payroll_remittance_requires_posted() -> E2eResult<()> {
         .post(
             "/api/payroll/payrun/create",
             json!({
-                "pay_period_start": "2026-07-01",
-                "pay_period_end": "2026-07-31",
-                "payment_date": "2026-08-05",
+                "pay_period_start": "2027-07-01",
+                "pay_period_end": "2027-07-31",
+                "payment_date": "2027-08-05",
                 "notes": "remittance-before-post guard",
                 "payslips": []
             }),
@@ -708,7 +708,7 @@ async fn payroll_remittance_requires_posted() -> E2eResult<()> {
             "/api/payroll/remittances/create",
             json!({
                 "payrun_uuid": payrun_uuid,
-                "due_date": "2026-08-15"
+                "due_date": "2027-08-15"
             }),
         )
         .await

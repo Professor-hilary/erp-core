@@ -148,8 +148,8 @@ async fn order_to_cash() -> E2eResult<()> {
             json!({
                 "invoice_number": invoice_number,
                 "customer_uuid": customer_uuid,
-                "issue_date": "2026-01-25",
-                "due_date": "2026-02-25",
+                "issue_date": "2027-01-25",
+                "due_date": "2027-02-25",
                 "settlement_type": "credit",
                 "items": [{
                     "stock_item_id": stock_item_id,
@@ -206,13 +206,13 @@ async fn order_to_cash() -> E2eResult<()> {
     assert!(n >= 1, "expected at least one invoice");
     println!("✓ customer invoices n={n}");
 
-    ctx.assert_trial_balance_ok("2026-01-31")
+    ctx.assert_trial_balance_ok("2027-01-31")
         .await
         .map_err(|e| e.to_string())?;
     println!("✓ trial balance OK after order-to-cash");
 
     // Regression: AR control vs allowance (phone-factory assertion #3 early).
-    assert_ar_control_not_allowance(&ctx, "2026-01-31").await?;
+    assert_ar_control_not_allowance(&ctx, "2027-01-31").await?;
 
     ctx.save_state().map_err(|e| e.to_string())?;
     println!("✅ order_to_cash OK for {}", ctx.company_name);

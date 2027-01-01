@@ -271,11 +271,11 @@ async fn financial_statements_smoke() -> E2eResult<()> {
     let ctx = TestContext::from_saved_state().await?;
 
     for path in [
-        "/api/reports/trial-balance?as_of=2026-12-31",
-        "/api/reports/balancesheet/single?as_of=2026-12-31",
-        "/api/reports/income?from=2026-01-01&to=2026-12-31",
-        "/api/reports/cashflow/indirect?from=2026-01-01&to=2026-12-31",
-        "/api/reports/change-of-equity?from=2026-01-01&to=2026-12-31",
+        "/api/reports/trial-balance?as_of=2027-12-31",
+        "/api/reports/balancesheet/single?as_of=2027-12-31",
+        "/api/reports/income?from=2027-01-01&to=2027-12-31",
+        "/api/reports/cashflow/indirect?from=2027-01-01&to=2027-12-31",
+        "/api/reports/change-of-equity?from=2027-01-01&to=2027-12-31",
     ] {
         let (status, body) = ctx.client.get(path).await?;
         assert!(
@@ -290,16 +290,16 @@ async fn financial_statements_smoke() -> E2eResult<()> {
     let wip = "110702";
     for path in [
         format!(
-            "/api/reports/manufacturing/cogm?from=2026-01-01&to=2026-12-31&wip_account={wip}"
+            "/api/reports/manufacturing/cogm?from=2027-01-01&to=2027-12-31&wip_account={wip}"
         ),
         format!(
-            "/api/reports/manufacturing/order-costs?from=2026-01-01&to=2026-12-31"
+            "/api/reports/manufacturing/order-costs?from=2027-01-01&to=2027-12-31"
         ),
         format!(
-            "/api/reports/manufacturing/variances?from=2026-01-01&to=2026-12-31"
+            "/api/reports/manufacturing/variances?from=2027-01-01&to=2027-12-31"
         ),
         format!(
-            "/api/reports/manufacturing/wip-reconciliation?from=2026-01-01&to=2026-12-31&wip_account={wip}"
+            "/api/reports/manufacturing/wip-reconciliation?from=2027-01-01&to=2027-12-31&wip_account={wip}"
         ),
     ] {
         let (status, body) = ctx.client.get(&path).await?;
