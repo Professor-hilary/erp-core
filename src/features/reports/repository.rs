@@ -687,7 +687,7 @@ impl ReportRepository for PostgresReportRepo {
             code: "NET_CASH_FLOW".to_string(),
             name: "Net Increase / (Decrease) in Cash".to_string(),
             category: "computed".to_string(),
-            total: net_cash_flow,
+            total: book_net.clone(),
             children: vec![],
         });
 
@@ -933,11 +933,11 @@ impl ReportRepository for PostgresReportRepo {
         });
 
         // 6. Section-based net (explanatory)
-        let section_net: BigDecimal = result
-            .iter()
-            .filter(|n| matches!(n.code.as_str(), "OPERATING" | "INVESTING" | "FINANCING"))
-            .map(|n: &Node| n.total.clone())
-            .sum::<BigDecimal>();
+        // let section_net: BigDecimal = result
+        //     .iter()
+        //     .filter(|n| matches!(n.code.as_str(), "OPERATING" | "INVESTING" | "FINANCING"))
+        //     .map(|n: &Node| n.total.clone())
+        //     .sum::<BigDecimal>();
 
         // Cash balances are calculated using the accounting date,
         // not the wall-clock entry creation timestamp.
