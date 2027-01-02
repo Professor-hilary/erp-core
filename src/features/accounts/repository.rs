@@ -140,9 +140,29 @@ impl AccountRepository for PostgresAccountRepo {
         acc: &CreateAccount,
     ) -> Result<Account, AppError> {
         let account = sqlx::query_as::<_, Account>(
-            "INSERT INTO accounting.accounts (
-                name, category, code, parent_code, normal_balance, is_contra, cash_flow_category
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *",
+            r#"
+            INSERT INTO accounting.accounts (
+                name,
+                category,
+                code,
+                parent_code,
+                normal_balance,
+                is_contra,
+                cash_flow_category,
+                ifrs18_category
+            )
+            VALUES (
+                $1, $2, $3, $4, $5, $6, $7,
+                COALESCE(
+                    $8,
+                    CASE
+                        WHEN $2 IN ('income', 'expense') THEN 'operating'
+                        ELSE NULL
+                    END
+                )
+            )
+            RETURNING *
+            "#,
         )
         .bind(&acc.name)
         .bind(acc.category.to_lowercase())
@@ -151,6 +171,7 @@ impl AccountRepository for PostgresAccountRepo {
         .bind(&acc.normal_balance)
         .bind(acc.is_contra)
         .bind(&acc.cash_flow_category)
+        .bind(&acc.ifrs18_category)
         .fetch_one(pool)
         .await?;
         Ok(account)
@@ -203,7 +224,9 @@ impl AccountRepository for PostgresAccountRepo {
         updates: &CreateAccount,
     ) -> Result<Account, AppError> {
         let account = sqlx::query_as::<_, Account>(
-            "UPDATE accounting.accounts SET name = $1, category = $2 WHERE id = $3 AND user_id = $4 RETURNING *",
+            "UPDATE accounting.accounts SET 
+            	name = $1, 
+            	category = $2 WHERE id = $3 AND user_id = $4 RETURNING *",
         )
         .bind(&updates.name)
         .bind(&updates.category)

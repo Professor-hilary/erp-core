@@ -20,6 +20,8 @@ pub struct Account {
     pub is_active: bool,                    // Optional, False Default
     pub is_postable: Option<bool>,          // Required, True Default
     pub created_at: DateTime<Utc>,          // Required, Auto_gen
+    pub cash_flow_category: Option<String>,	// Optional, Cash Flow Cats
+    pub ifrs18_category: Option<String>,	// Optional, SCI Cats
     pub updated_at: DateTime<Utc>,          // Required, Auto_gen
     pub category: String,                   // Required
     pub cash_flow_category: Option<String>, // Optional, Null Default
@@ -31,6 +33,8 @@ pub struct CreateAccount {
     pub category: String,
     pub code: String,
     pub normal_balance: String,
+    pub cash_flow_category: Option<String>,
+    pub ifrs18_category: Option<String>,
     pub parent_code: String,
     pub is_contra: bool,
     pub cash_flow_category: Option<String>,
@@ -43,6 +47,9 @@ pub struct ChartOfAccountsEntry {
     pub category: String,
     pub parent_code: Option<String>,
     pub cash_flow_category: Option<String>,
+    pub cash_flow_category: Option<String>,
+    #[serde(default)]
+    pub ifrs18_category: Option<String>,
     pub normal_balance: String,
     pub is_contra: bool,
     /// Canonical module posting roles (template-authored, not name-inferred).

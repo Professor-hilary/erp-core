@@ -390,22 +390,20 @@ impl ReportRepository for PostgresReportRepo {
         let rows: Vec<CashFlowRow> = sqlx::query_as::<_, CashFlowRow>(
             r#"
                 SELECT
-                    transaction_uuid,
-                    transaction_entry_uuid,
-                    activity_section,
-                    activity_type,
-                    direction,
-                    amount,
-                    description,
-                    txn_date
-                FROM accounting.cash_flow_entries
-                WHERE txn_date >= $1
-                AND txn_date < ($2 + INTERVAL '1 day')
-                ORDER BY
-                    activity_section,
-                    activity_type,
-                    txn_date,
-                    transaction_uuid;
+                    cfe.transaction_uuid,
+                    cfe.transaction_entry_uuid,
+                    cfe.activity_section,
+                    cfe.activity_type,
+                    cfe.direction,
+                    cfe.amount,
+                    cfe.description,
+                    cfe.txn_date
+                FROM accounting.cash_flow_entries cfe
+                JOIN accounting.transactions txn
+                    ON txn.uuid = cfe.transaction_uuid
+                WHERE cfe.txn_date >= $1
+                  AND cfe.txn_date < ($2 + INTERVAL '1 day')
+                  AND txn.posted = TRUE;
             "#,
         )
         .bind(period_start)
@@ -641,15 +639,15 @@ impl ReportRepository for PostgresReportRepo {
 
         let opening: CashBalanceRow = sqlx::query_as::<_, CashBalanceRow>(
             r#"
-                SELECT
-                    COALESCE(
-                        SUM(te.debit - te.credit), 0
-                    ) AS opening_cash
-                FROM accounting.transaction_entries te
-                JOIN accounting.accounts acc
-                    ON acc.uuid = te.account_uuid
-                WHERE acc.cash_flow_category = 'cash'
-                AND te.created_at < $1
+            SELECT COALESCE(SUM(te.debit - te.credit), 0) AS opening_cash
+            FROM accounting.transaction_entries te
+            JOIN accounting.accounts acc
+                ON acc.uuid = te.account_uuid
+            JOIN accounting.transactions txn
+                ON txn.uuid = te.transaction_uuid
+            WHERE acc.cash_flow_category = 'cash'
+              AND txn.posted = TRUE
+              AND txn.txn_date < $1
             "#,
         )
         .bind(period_start)
@@ -660,7 +658,26 @@ impl ReportRepository for PostgresReportRepo {
         // 6. Closing cash
         //=================================================================
 
-        let closing_cash: BigDecimal = opening.opening_cash.clone() + net_cash_flow.clone();
+		let closing_cash: BigDecimal = sqlx::query_scalar(
+		    r#"
+		    SELECT COALESCE(SUM(te.debit - te.credit), 0)
+		    FROM accounting.transaction_entries te
+		    JOIN accounting.accounts acc
+		        ON acc.uuid = te.account_uuid
+		    JOIN accounting.transactions txn
+		        ON txn.uuid = te.transaction_uuid
+		    WHERE acc.cash_flow_category = 'cash'
+		      AND txn.posted = TRUE
+		      AND txn.txn_date <= $1
+		    "#,
+		)
+		.bind(period_close)
+		.fetch_one(pool)
+		.await?;
+		
+		let book_net = closing_cash.clone() - opening.opening_cash.clone();
+		
+        // let closing_cash: BigDecimal = opening.opening_cash.clone() + net_cash_flow.clone();
 
         //=================================================================
         // 7. Computed nodes
@@ -967,16 +984,38 @@ impl ReportRepository for PostgresReportRepo {
         });
 
         // Bridge residual so sections + residual = book movement
-        let residual = book_net.clone() - section_net.clone();
-        if residual.abs() >= BigDecimal::from_f64(0.01).unwrap_or_else(BigDecimal::zero) {
+        let classified_net: BigDecimal = result
+            .iter()
+            .filter(|n| matches!(
+                n.code.as_str(),
+                "OPERATING" | "INVESTING" | "FINANCING"
+            ))
+            .map(|n| n.total.clone())
+            .sum();
+        
+        let unclassified = book_net.clone() - classified_net;
+        
+        if !unclassified.is_zero() {
             result.push(Node {
-                code: "CF_RESIDUAL".to_string(),
-                name: "Classification residual (sections vs cashbook)".to_string(),
-                category: "computed".to_string(),
-                total: residual,
+                code: "UNCLASSIFIED_CASH_MOVEMENTS".to_string(),
+                name: "Unclassified cash movements — investigate COA classification"
+                    .to_string(),
+                category: "warning".to_string(),
+                total: unclassified,
                 children: vec![],
             });
         }
+
+        // let residual = book_net.clone() - section_net.clone();
+        // if residual.abs() >= BigDecimal::from_f64(0.01).unwrap_or_else(BigDecimal::zero) {
+        //     result.push(Node {
+        //         code: "CF_RESIDUAL".to_string(),
+        //         name: "Classification residual (sections vs cashbook)".to_string(),
+        //         category: "computed".to_string(),
+        //         total: residual,
+        //         children: vec![],
+        //     });
+        // }
 
         result.push(Node {
             code: "OPENING_CASH".to_string(),
@@ -1041,11 +1080,16 @@ impl ReportRepository for PostgresReportRepo {
                 acc.category,
                 acc.normal_balance,
                 acc.is_contra,
+                acc.ifrs18_category,
                 COALESCE(
-                    SUM(te.debit) FILTER (WHERE txn.txn_date BETWEEN $1 AND $2), 0
+                    SUM(te.debit) FILTER (
+                    	WHERE txn.posted = TRUE AND txn.txn_date BETWEEN $1 AND $2
+                    ), 0
                 )
                 - COALESCE(
-                    SUM(te.credit) FILTER (WHERE txn.txn_date BETWEEN $1 AND $2), 0
+                    SUM(te.credit) FILTER (
+                    	WHERE txn.posted = TRUE AND txn.txn_date BETWEEN $1 AND $2
+                    ), 0
                 ) AS balance
                 FROM accounting.accounts acc
                 LEFT JOIN accounting.transaction_entries te
@@ -1053,8 +1097,9 @@ impl ReportRepository for PostgresReportRepo {
                 LEFT JOIN accounting.transactions txn
                     ON txn.uuid = te.transaction_uuid
                 WHERE acc.category IN ('income', 'expense')
-                GROUP BY acc.code, acc.name, acc.parent_code,
-                    acc.category, acc.normal_balance, acc.is_contra
+                GROUP BY
+                   acc.code, acc.name, acc.parent_code, acc.category,
+                   acc.normal_balance, acc.is_contra, acc.ifrs18_category
             "#
         )
         .bind(period_start)
@@ -1145,9 +1190,7 @@ impl ReportRepository for PostgresReportRepo {
         // 7) Classify by account **roles** (not CoA number prefixes)
         use crate::features::accounts::account_roles::{AccountRole, AccountRoleResolver};
 
-        let role_index = AccountRoleResolver::classification_index(pool)
-            .await
-            .unwrap_or_else(|_| std::collections::HashMap::new());
+        let role_index = AccountRoleResolver::classification_index(pool).await?;
 
         fn codes_for(
             index: &HashMap<String, Vec<String>>,

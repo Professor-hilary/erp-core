@@ -320,23 +320,36 @@ impl CompanyService {
 
         // 4. Insert each account from template.accounts
         for (counter, entry) in template.accounts.iter().enumerate() {
-            let result: Result<sqlx::postgres::PgQueryResult, sqlx::Error> = sqlx::query(
-                r#"
-            INSERT INTO accounting.accounts (
-                code, name, category, parent_code, normal_balance, is_contra, cash_flow_category
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-            ON CONFLICT (code) DO NOTHING
-            "#,
-            )
-            .bind(&entry.code)
-            .bind(&entry.name)
-            .bind(&entry.category)
-            .bind(&entry.parent_code)
-            .bind(&entry.normal_balance)
-            .bind(entry.is_contra)
-            .bind(entry.cash_flow_category.clone())
-            .execute(tenant_pool)
-            .await;
+            let result: Result<sqlx::postgres::PgQueryResult, sqlx::Error> =
+                sqlx::query(
+                    r#"
+                    INSERT INTO accounting.accounts (
+                        code, name, category, parent_code, normal_balance,
+                        is_contra, cash_flow_category, ifrs18_category
+                    )
+                    VALUES (
+                        $1, $2, $3, $4, $5, $6, $7,
+                        COALESCE(
+                            $8,
+                            CASE
+                                WHEN $3 IN ('income', 'expense') THEN 'operating'
+                                ELSE NULL
+                            END
+                        )
+                    )
+                    ON CONFLICT (code) DO NOTHING
+                    "#,
+                )
+                .bind(&entry.code)
+                .bind(&entry.name)
+                .bind(&entry.category)
+                .bind(&entry.parent_code)
+                .bind(&entry.normal_balance)
+                .bind(entry.is_contra)
+                .bind(entry.cash_flow_category.clone())
+                .bind(entry.ifrs18_category.clone())
+                .execute(tenant_pool)
+                .await;
 
             match result {
                 Ok(_) => {

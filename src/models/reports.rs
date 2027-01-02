@@ -188,6 +188,7 @@ pub struct FlatAccount {
     pub name: String,
     pub parent_code: Option<String>,
     pub category: String,
+    pub ifrs18_category: Option<String>,
     pub normal_balance: String,
     pub is_contra: bool,
     pub balance: BigDecimal,

@@ -45,6 +45,16 @@ CREATE TABLE accounting.accounts (
     cash_flow_category TEXT CHECK(
         cash_flow_category IN('operating', 'investing', 'financing', 'cash', 'non-cash', 'working-capital')
     ),
+    ifrs18_category TEXT CHECK (
+        ifrs18_category IN (
+            'operating',
+            'investing',
+            'financing',
+            'income_tax',
+            'discontinued_operations',
+            'other_comprehensive_income'
+        )
+    ),
     path public.ltree,
     hierarchy_depth smallint GENERATED ALWAYS AS (nlevel (path)) STORED,
     is_contra BOOLEAN DEFAULT FALSE,
@@ -333,55 +343,157 @@ BEGIN
 
     --------------------------------------------------------------------------------------------------------
     -- === Auto Cash Flow from Module ===
-    IF p_cash_flow_section IS NULL AND p_cash_flow_activity IS NULL THEN
-        -- Try to auto-map using module
-        SELECT activity_section, activity_type, default_description_template
-        INTO v_section, v_activity, v_template
-        FROM accounting.cash_flow_mapping
-        WHERE module = p_module AND is_active = TRUE;
+    --------------------------------------------------------------------------------------------------------
+    -- Cash flow classification:
+    -- 1. An explicit caller override takes precedence.
+    -- 2. Otherwise use the counterpart COA cash_flow_category.
+    -- 3. Fall back to the module mapping only when the COA is unclassified.
+    --------------------------------------------------------------------------------------------------------
+    SELECT COALESCE(SUM(te.debit - te.credit), 0)
+    INTO v_cash_delta
+    FROM accounting.transaction_entries te
+    JOIN accounting.accounts a ON a.uuid = te.account_uuid
+    WHERE te.transaction_uuid = v_txn_uuid
+      AND a.cash_flow_category = 'cash';
 
-        IF v_section IS NOT NULL THEN
-            INSERT INTO accounting.cash_flow_entries (
-                transaction_uuid, transaction_entry_uuid, activity_section, activity_type,
-                direction, amount, description, txn_date
-            )
+    IF v_cash_delta <> 0 THEN
+        IF p_cash_flow_section IS NOT NULL THEN
+            v_section := p_cash_flow_section;
+            v_activity := COALESCE(p_cash_flow_activity, 'other_cash_movements');
+            v_template := p_cash_flow_description;
+
+        ELSE
+            -- Find the distinct classifications of non-cash counterpart accounts.
             SELECT
-                v_txn_uuid, te.uuid, v_section, v_activity,
-                CASE WHEN (te.debit - te.credit) > 0 THEN 'inflow' ELSE 'outflow' END,
-                ABS(te.debit - te.credit),
-                COALESCE(
-                    p_cash_flow_description, format(
-                        v_template || ' - %s', COALESCE(p_reference, 'N/A')
-                    )
-                ), v_txn_date
+                COUNT(DISTINCT CASE
+                    WHEN a.cash_flow_category IN ('operating', 'working-capital')
+                        THEN 'operating'
+                    WHEN a.cash_flow_category IN ('investing', 'financing')
+                        THEN a.cash_flow_category
+                    ELSE NULL
+                END),
+                MIN(CASE
+                    WHEN a.cash_flow_category IN ('operating', 'working-capital')
+                        THEN 'operating'
+                    WHEN a.cash_flow_category IN ('investing', 'financing')
+                        THEN a.cash_flow_category
+                    ELSE NULL
+                END)
+            INTO v_line_no, v_section
             FROM accounting.transaction_entries te
             JOIN accounting.accounts a ON a.uuid = te.account_uuid
             WHERE te.transaction_uuid = v_txn_uuid
-              AND a.cash_flow_category = 'cash'
-              AND (te.debit - te.credit) <> 0;
+              AND a.cash_flow_category <> 'cash';
+
+            IF v_line_no > 1 THEN
+                RAISE EXCEPTION
+                    'Transaction contains multiple cash-flow classifications. Split the transaction or provide an explicit cash-flow section.'
+                    USING ERRCODE = 'P0001';
+            END IF;
+
+            IF v_section IS NULL THEN
+                SELECT
+                    activity_section,
+                    activity_type,
+                    default_description_template
+                INTO v_section, v_activity, v_template
+                FROM accounting.cash_flow_mapping
+                WHERE module = p_module
+                  AND is_active = TRUE;
+            ELSE
+                SELECT activity_type, default_description_template
+                INTO v_activity, v_template
+                FROM accounting.cash_flow_mapping
+                WHERE module = p_module
+                  AND activity_section = v_section
+                  AND is_active = TRUE;
+
+                v_activity := COALESCE(v_activity, 'other_cash_movements');
+            END IF;
         END IF;
-    ELSE
-        -- Manual override provided by caller
-        -- Calculate actual cash delta from cash accounts
-        SELECT COALESCE(SUM(te.debit - te.credit), 0)
-        INTO v_cash_delta
+
+        IF v_section IS NULL THEN
+            RAISE EXCEPTION
+                'Cash movement has no cash-flow classification. Classify its counterpart account or provide an explicit cash-flow section.'
+                USING ERRCODE = 'P0001';
+        END IF;
+
+        INSERT INTO accounting.cash_flow_entries (
+            transaction_uuid, activity_section, activity_type, direction,
+            amount, description, txn_date
+        )
+        SELECT
+            v_txn_uuid, v_section, COALESCE(v_activity, 'other_cash_movements'),
+            CASE
+                WHEN (te.debit - te.credit) > 0 THEN 'inflow'
+                ELSE 'outflow'
+            END,
+            ABS(te.debit - te.credit),
+            COALESCE(
+                p_cash_flow_description,
+                p_description,
+                format(
+                    COALESCE(v_template, 'Cash movement') || ' - %s',
+                    COALESCE(p_reference, 'N/A')
+                )
+            ),
+            v_txn_date
         FROM accounting.transaction_entries te
         JOIN accounting.accounts a ON a.uuid = te.account_uuid
         WHERE te.transaction_uuid = v_txn_uuid
-          AND a.cash_flow_category = 'cash';
-
-        IF v_cash_delta <> 0 THEN
-            INSERT INTO accounting.cash_flow_entries(
-                transaction_uuid, activity_section, activity_type, direction, amount,
-                description, txn_date
-            ) VALUES (
-                v_txn_uuid, p_cash_flow_section, p_cash_flow_activity,
-                CASE WHEN v_cash_delta > 0 THEN 'inflow' ELSE 'outflow' END,
-                ABS(v_cash_delta), COALESCE(p_cash_flow_description, p_description),
-                v_txn_date
-            );
-        END IF;
+          AND a.cash_flow_category = 'cash'
+          AND (te.debit - te.credit) <> 0;
     END IF;
+    --------------------------------------------------------------------------------------------------------
+	--     IF p_cash_flow_section IS NULL AND p_cash_flow_activity IS NULL THEN
+	--         -- Try to auto-map using module
+	--         SELECT activity_section, activity_type, default_description_template
+	--         INTO v_section, v_activity, v_template
+	--         FROM accounting.cash_flow_mapping
+	--         WHERE module = p_module AND is_active = TRUE;
+	-- 
+	--         IF v_section IS NOT NULL THEN
+	--             INSERT INTO accounting.cash_flow_entries (
+	--                 transaction_uuid, transaction_entry_uuid, activity_section, activity_type,
+	--                 direction, amount, description, txn_date
+	--             )
+	--             SELECT
+	--                 v_txn_uuid, te.uuid, v_section, v_activity,
+	--                 CASE WHEN (te.debit - te.credit) > 0 THEN 'inflow' ELSE 'outflow' END,
+	--                 ABS(te.debit - te.credit),
+	--                 COALESCE(
+	--                     p_cash_flow_description, format(
+	--                         v_template || ' - %s', COALESCE(p_reference, 'N/A')
+	--                     )
+	--                 ), v_txn_date
+	--             FROM accounting.transaction_entries te
+	--             JOIN accounting.accounts a ON a.uuid = te.account_uuid
+	--             WHERE te.transaction_uuid = v_txn_uuid
+	--               AND a.cash_flow_category = 'cash'
+	--               AND (te.debit - te.credit) <> 0;
+	--         END IF;
+	--     ELSE
+	--         -- Manual override provided by caller
+	--         -- Calculate actual cash delta from cash accounts
+	--         SELECT COALESCE(SUM(te.debit - te.credit), 0)
+	--         INTO v_cash_delta
+	--         FROM accounting.transaction_entries te
+	--         JOIN accounting.accounts a ON a.uuid = te.account_uuid
+	--         WHERE te.transaction_uuid = v_txn_uuid
+	--           AND a.cash_flow_category = 'cash';
+	-- 
+	--         IF v_cash_delta <> 0 THEN
+	--             INSERT INTO accounting.cash_flow_entries(
+	--                 transaction_uuid, activity_section, activity_type, direction, amount,
+	--                 description, txn_date
+	--             ) VALUES (
+	--                 v_txn_uuid, p_cash_flow_section, p_cash_flow_activity,
+	--                 CASE WHEN v_cash_delta > 0 THEN 'inflow' ELSE 'outflow' END,
+	--                 ABS(v_cash_delta), COALESCE(p_cash_flow_description, p_description),
+	--                 v_txn_date
+	--             );
+	--         END IF;
+	--     END IF;
     --------------------------------------------------------------------------------------------------------
 
     RETURN v_txn_serial_id;
